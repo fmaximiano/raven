@@ -96,7 +96,7 @@ class SimulatedConnector(Connector):
         )
 
     async def discovery_feed(
-        self, kind: str, *, language: str | None, region: str | None, limit: int
+        self, kind: str, *, language: str | None, region: str | None, limit: int, category: str | None = None
     ) -> VideoSearchResult:
         """Feed sintético com temas recorrentes entre idiomas (alguns a excluir, um infantil)."""
         seed = _h(self.source_id, kind, language or "", region or "")

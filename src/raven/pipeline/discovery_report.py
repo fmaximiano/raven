@@ -10,6 +10,31 @@ if TYPE_CHECKING:
     from raven.settings import AppConfig
 
 
+def _compact(n: float | None) -> str:
+    """999999 -> "1M"; 2400 -> "2.4K"; 503 -> "503" (arredonda antes de escolher a unidade)."""
+    if n is None:
+        return "—"
+    units = ["", "K", "M", "B"]
+    i, v = 0, float(n)
+    while abs(v) >= 999.95 and i < len(units) - 1:
+        v /= 1000
+        i += 1
+    text = f"{v:.1f}".rstrip("0").rstrip(".")
+    return text + units[i]
+
+
+def _scale(c: Any) -> str:
+    """Escala por trás do breakout: views do vídeo e inscritos do canal, quando a fonte informa."""
+    parts = []
+    if c.views is not None:
+        parts.append(f"{_compact(c.views)} views")
+    if c.channel_subscribers is not None:
+        parts.append(f"canal {_compact(c.channel_subscribers)}")
+    if c.breakout:
+        parts.append(f"{c.breakout:g}x")
+    return " · ".join(parts)
+
+
 def _cell(text: Any, limit: int = 90) -> str:
     return str(text if text is not None else "—").replace("|", "/").replace("\n", " ")[:limit]
 
@@ -69,10 +94,11 @@ def render_discovery_report(result: DiscoveryResult, cfg: AppConfig, costs: list
 
     if result.subjects:
         out.append(
-            "## Assuntos para revisão\n\nOrdem: nº de vídeos que sustentam o assunto e maior *breakout* informado pela fonte. **Não é um score.**\n\n"
+            "## Assuntos para revisão\n\nOrdem: nº de vídeos que sustentam o assunto e maior *breakout* informado pela fonte. **Não é um score.** "
+            "O *breakout* compara o vídeo com a média do próprio canal (30x num canal de 500 views é pouco): veja as views ao lado.\n\n"
         )
         out.append(
-            "| # | Assunto | Nicho | Visto em | Não visto em | Vídeos | Breakout máx. | Vida útil | Sinais |\n|---|---|---|---|---|---|---|---|---|\n"
+            "| # | Assunto | Nicho | Visto em | Não visto em | Vídeos | Views máx. | Breakout máx. | Vida útil | Sinais |\n|---|---|---|---|---|---|---|---|---|---|\n"
         )
         for i, s in enumerate(result.subjects, 1):
             flags = [
@@ -86,7 +112,7 @@ def render_discovery_report(result: DiscoveryResult, cfg: AppConfig, costs: list
             ]
             out.append(
                 f"| {i} | {_cell(s.label, 70)} | {_cell(s.niche, 30)} | {', '.join(s.languages_seen)} | {', '.join(s.languages_not_seen) or '—'} | "
-                f"{len(s.video_ids)} | {f'{s.max_breakout:g}x' if s.max_breakout else '—'} | {s.lifespan} | {', '.join(flags) or '—'} |\n"
+                f"{len(s.video_ids)} | {_compact(s.max_views)} | {f'{s.max_breakout:g}x' if s.max_breakout else '—'} | {s.lifespan} | {', '.join(flags) or '—'} |\n"
             )
         out.append("\n### Evidências por assunto\n\n")
         cands = {(c.video_id): c for c in result.candidates}
@@ -95,13 +121,11 @@ def render_discovery_report(result: DiscoveryResult, cfg: AppConfig, costs: list
             for vid in s.video_ids[:8]:
                 c = cands.get(vid)
                 if c:
-                    out.append(
-                        f"- [{_cell(c.title, 100)}]({c.url}) — {_cell(c.channel, 40)} · {c.language} · {', '.join(c.feeds)}"
-                        + (f" · {c.breakout:g}x" if c.breakout else "")
-                        + "\n"
-                        if c.url
-                        else f"- {_cell(c.title, 100)} — {_cell(c.channel, 40)} · {c.language}\n"
+                    meta = " · ".join(
+                        x for x in (_cell(c.channel, 40), c.language, ", ".join(c.feeds), _scale(c)) if x
                     )
+                    title = f"[{_cell(c.title, 100)}]({c.url})" if c.url else _cell(c.title, 100)
+                    out.append(f"- {title} — {meta}\n")
             out.append("\n")
 
     pending = [c for c in result.candidates if c.status == "nao_classificado"]
@@ -117,10 +141,9 @@ def render_discovery_report(result: DiscoveryResult, cfg: AppConfig, costs: list
                 "`config/source_policies.yaml` com a justificativa registrada.\n\n"
             )
         for c in pending[:60]:
-            line = f"{_cell(c.title, 100)} — {_cell(c.channel, 40)} · {c.language}" + (
-                f" · {c.breakout:g}x" if c.breakout else ""
-            )
-            out.append(f"- [{line}]({c.url})\n" if c.url else f"- {line}\n")
+            meta = " · ".join(x for x in (_cell(c.channel, 40), c.language, _scale(c)) if x)
+            title = f"[{_cell(c.title, 100)}]({c.url})" if c.url else _cell(c.title, 100)
+            out.append(f"- {title} — {meta}\n")
         if len(pending) > 60:
             out.append(f"- … e mais {len(pending) - 60}\n")
         out.append("\n")

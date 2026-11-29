@@ -4,7 +4,7 @@
 
 ## 1. Resumo
 
-O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 103 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
+O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 105 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
 
 A verificação documental trouxe três achados que **mudam o plano**:
 
@@ -35,7 +35,7 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | Imagem Docker para o Railway | Construída e executada localmente (volume, permissões, health check, fluxo completo) | `Dockerfile`, `docs/deploy-railway.md` |
 | Docker Compose, PostgreSQL | Adiados para a Fase 1 | — |
 
-Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **103 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
+Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **105 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
 
 ## 2.1 Testes autenticados (Etapa A, 29/11/2026)
 
@@ -146,7 +146,24 @@ uv run raven costs
 
 **Decisão tomada (29/11/2026):** em vez de um segundo protocolo de benchmark, foi implementada a **descoberta aberta** (ADR-09). O RAVEN passa a trazer os assuntos e nichos, sem lista pré-definida, filtrando só as categorias excluídas pelo operador. O benchmark de equivalentes continua valendo para a etapa de busca multilíngue, mas deve usar assuntos vindos da descoberta, e não a amostra escolhida pelo desenvolvedor.
 
-**Pendente de decisão do operador:** liberar `llm_input` para os dados do vidIQ em `config/source_policies.yaml`. Sem isso, a descoberta só classifica os vídeos da lista em alta do YouTube; os do vidIQ ficam listados para revisão manual.
+### Primeira descoberta real (`disc-20261129T221803Z-510f1b`, en + ja)
+
+Custo: US$ 0,04 de IA (primeira chamada real à OpenAI, sem erros), 10 créditos do vidIQ e 3 unidades do YouTube.
+
+- **YouTube (lista geral em alta):** 87 vídeos. Foram excluídos 48 (27 de música e 21 de games). Os 12 mantidos eram trailers e notícias de filmes, jogos e anime: todos "noticiosos", 10 dependentes de material de terceiros. A lista geral é dominada por entretenimento de massa.
+- **vidIQ (outliers sem tema):** 58 vídeos sem classificação (política pendente), num mix aleatório de temas, países e canais minúsculos. O operador não conseguiu avaliá-los: títulos em japonês e sem assunto em português. O *breakout* sem as views induz a superestimar: 67x pode ser um canal de 500 views.
+- **Agrupamento:** 3 vídeos de um mesmo filme viraram 3 assuntos (limiar de 0,82 rígido demais).
+
+**Decisões do operador (29/11/2026) e ajustes aplicados:**
+
+1. `llm_input` liberado para os dados do vidIQ, registrado em `source_policies.yaml`. Pontuação, armazenamento e métricas derivadas continuam pendentes.
+2. Novas exclusões: trailers e anúncios de lançamentos; boatos de transferência e resultados esportivos do dia. O esporte perene continua.
+3. Ajustes:
+   - filtros de qualidade no vidIQ (≥ 20 mil views, canal ≥ 5 mil inscritos, engajamento ≥ 2%);
+   - views e tamanho do canal exibidos junto do *breakout*;
+   - lista em alta do YouTube **por categoria** (Música e Games puladas);
+   - limiar de agrupamento de 0,75;
+   - assunto pedido no nível de um vídeo explicativo.
 
 
 **Incremento 2 da Fase 0, logo após a Etapa A:**

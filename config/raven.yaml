@@ -120,14 +120,17 @@ sources:
         data_class: outliers
       outlier_feed:           # descoberta aberta: sem palavra-chave = feed amplo do idioma
         tool: vidiq_outliers
-        args: {language: "{language}", limit: "{limit}", contentType: long}
+        # Filtros de qualidade: sem eles o feed traz canais minúsculos e republicadores.
+        # minEngagementRate: a ferramenta descreve 0,03–0,12 para criadores reais e 0,002–0,01 para
+        # "content farms". minViews/minSubscribers evitam breakouts enormes sobre bases ínfimas.
+        args: {language: "{language}", limit: "{limit}", contentType: long, minViews: 20000, minSubscribers: 5000, minEngagementRate: 0.02}
         languages: [en, es, ko, de, hi, ar, th, pl, it, ja, fr, tr, ru, pt, uk]
         max_limit: 100
         credits: 5
         data_class: outliers
       trending_feed:
         tool: vidiq_trending_videos
-        args: {videoFormat: long, videoTitleLanguage: "{language}", limit: "{limit}"}
+        args: {videoFormat: long, videoTitleLanguage: "{language}", limit: "{limit}", viewCountMin: 20000, subscriberCountMin: 5000}
         languages: [en, es, ja, ru, ko, ar, hi, vi, id, th, tr, de, fr, pl, pt, uk, it, mr, fa]
         max_limit: 50
         credits: 5
@@ -152,13 +155,21 @@ discovery:
     - {id: breaking_news, label: "Notícias quentes que envelhecem em dias"}
     - {id: partisan_politics, label: "Política partidária"}
     - {id: medical_financial_advice, label: "Conselhos médicos ou financeiros"}
+    # Incluídas em 29/11/2026 após o primeiro teste real (decisão do operador):
+    - {id: launch_trailers, label: "Trailers e anúncios de lançamentos (filmes, séries, jogos)"}
+    - {id: sports_daily_news, label: "Boatos de transferência e resultados esportivos do dia (esporte perene continua)"}
   feeds:                      # resultados por chamada, por tipo de feed
     outliers: 30              # vidIQ: 5 créditos por idioma
     trending: 30              # vidIQ: 5 créditos por idioma
-    popular: 30               # YouTube (lista oficial em alta): 1 unidade de cota por mercado
-  max_candidates_per_language: 60
+    popular: 6                # YouTube: por CATEGORIA e mercado (1 unidade cada + 1 para listar as categorias)
+  # Categorias do YouTube não consultadas na lista em alta (equivalem às exclusões acima):
+  # 10 = Música, 20 = Games. As demais categorias atribuíveis no país são consultadas uma a uma,
+  # para que temas de nicho não sejam soterrados pelo entretenimento da lista geral.
+  youtube_skip_categories: ["10", "20"]
+  max_candidates_per_language: 200
   classification_batch: 30
-  cluster_similarity: 0.82    # INICIAL, sem calibração: agrupa vídeos no mesmo assunto
+  # 0.82 separou vídeos do mesmo assunto no primeiro teste real (3 de "Avengers: Doomsday").
+  cluster_similarity: 0.75    # sem calibração formal: revisar com mais execuções
 
 benchmark:
   sample_file: config/benchmark_subjects.yaml

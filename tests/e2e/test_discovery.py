@@ -93,7 +93,7 @@ class FakeVidIQ(Connector):
     async def check(self, live: bool = False) -> HealthReport:
         return HealthReport(source_id="vidiq", configured=True)
 
-    async def discovery_feed(self, kind, *, language, region, limit):  # type: ignore[no-untyped-def]
+    async def discovery_feed(self, kind, *, language, region, limit, category=None):  # type: ignore[no-untyped-def]
         if self.fail:
             raise UpstreamError("vidiq", "falha simulada no fornecedor")
         v = VideoRef(
@@ -112,6 +112,15 @@ class FakeVidIQ(Connector):
 
 
 def _mock_popular() -> None:
+    respx.get(f"{YT}/videoCategories").respond(
+        json={
+            "items": [
+                {"id": "10", "snippet": {"title": "Música", "assignable": True}},
+                {"id": "27", "snippet": {"title": "Educação", "assignable": True}},
+                {"id": "30", "snippet": {"title": "Filmes", "assignable": False}},
+            ]
+        }
+    )
     respx.get(f"{YT}/videos").respond(
         json={
             "etag": "e",
@@ -132,12 +141,27 @@ def _mock_popular() -> None:
     )
 
 
+def _pending_vidiq_policy(tmp_path):
+    """Política com llm_input do vidIQ pendente (estado anterior à decisão do operador)."""
+    from raven.policy import PolicyRegistry
+    from raven.settings import PROJECT_ROOT
+
+    raw = (PROJECT_ROOT / "config" / "source_policies.yaml").read_text(encoding="utf-8")
+    raw = raw.replace(
+        "outliers:       {display: allow, llm_input: allow",
+        "outliers:       {display: allow, llm_input: pending",
+    )
+    p = tmp_path / "pending.yaml"
+    p.write_text(raw, encoding="utf-8")
+    return PolicyRegistry.load(p)
+
+
 @respx.mock
-async def test_pending_policy_keeps_vendor_titles_out_of_llm(cfg, policies, ledger, store):
+async def test_pending_policy_keeps_vendor_titles_out_of_llm(cfg, ledger, store, tmp_path):
     _mock_popular()
     llm = FakeLLM(heuristic_handler)
     conns = {"vidiq": FakeVidIQ(), "youtube_data": YouTubeDataConnector("K", ledger, min_interval_s=0)}
-    res = await Discoverer(cfg, policies, conns, llm, store, ledger).run(
+    res = await Discoverer(cfg, _pending_vidiq_policy(tmp_path), conns, llm, store, ledger).run(
         DiscoveryRequest(languages=["en"], feeds=[("vidiq", "outliers"), ("youtube_data", "popular")])
     )
     sent = " ".join(u for _, u in llm.calls)
@@ -146,10 +170,32 @@ async def test_pending_policy_keeps_vendor_titles_out_of_llm(cfg, policies, ledg
     by_id = {c.video_id: c for c in res.candidates}
     assert by_id["VIDIQ000001"].status == "nao_classificado" and by_id["VIDIQ000001"].llm_allowed is False
     assert by_id["POPULAR0001"].status == "mantido"
-    # lista em alta é por país: os dois mercados de língua inglesa (US, GB) foram consultados
-    assert by_id["POPULAR0001"].markets == ["US", "GB"]
     report = (store.root / res.run_id / "report.md").read_text(encoding="utf-8")
     assert "Não classificados" in report and "llm_input" in report and "Título secreto do vidIQ" in report
+
+
+@respx.mock
+async def test_operator_policy_classifies_vidiq_and_youtube_by_category(cfg, policies, ledger, store):
+    _mock_popular()
+    llm = FakeLLM(heuristic_handler)
+    conns = {"vidiq": FakeVidIQ(), "youtube_data": YouTubeDataConnector("K", ledger, min_interval_s=0)}
+    res = await Discoverer(cfg, policies, conns, llm, store, ledger).run(
+        DiscoveryRequest(languages=["en"], feeds=[("vidiq", "outliers"), ("youtube_data", "popular")])
+    )
+    sent = " ".join(u for _, u in llm.calls)
+    assert "Título secreto do vidIQ" in sent  # liberado por decisão do operador (29/11/2026)
+    assert "999999" not in sent  # estatísticas do YouTube continuam fora do LLM
+    by_id = {c.video_id: c for c in res.candidates}
+    assert by_id["VIDIQ000001"].status == "mantido"
+    # YouTube: categorias por país; Música (10) pulada e "Filmes" (não atribuível) ignorada
+    video_calls = [c.request.url.params for c in respx.calls if c.request.url.path.endswith("/videos")]
+    assert {p.get("videoCategoryId") for p in video_calls} == {"27"}
+    assert {p["regionCode"] for p in video_calls} == {"US", "GB"}  # mercados de língua inglesa
+    assert by_id["POPULAR0001"].markets == ["US", "GB"]
+    assert any(tag.endswith(":Educação") for tag in by_id["POPULAR0001"].feeds)
+    assert by_id["POPULAR0001"].views == 999999  # exibição (escala), não vai ao LLM
+    report = (store.root / res.run_id / "report.md").read_text(encoding="utf-8")
+    assert "1M views" in report and "42x" in report
 
 
 @respx.mock

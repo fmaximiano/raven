@@ -29,6 +29,7 @@ from raven.settings import PROJECT_ROOT
 GOOD_KEY = "chave-valida"
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 CALLS: list[tuple[str, dict]] = []
+QUALITY: list[dict] = []
 
 
 def _server_app():  # type: ignore[no-untyped-def]
@@ -36,7 +37,23 @@ def _server_app():  # type: ignore[no-untyped-def]
 
     # Sem output_schema no vidIQ real: devolve texto JSON (conteúdo não estruturado).
     @mcp.tool(structured_output=False)
-    def vidiq_outliers(keyword: str = "", language: str | None = None, limit: int = 20) -> str:
+    def vidiq_outliers(
+        keyword: str = "",
+        language: str | None = None,
+        limit: int = 20,
+        contentType: str | None = None,
+        minViews: int | None = None,
+        minSubscribers: int | None = None,
+        minEngagementRate: float | None = None,
+    ) -> str:
+        QUALITY.append(
+            {
+                "contentType": contentType,
+                "minViews": minViews,
+                "minSubscribers": minSubscribers,
+                "minEngagementRate": minEngagementRate,
+            }
+        )
         """Find viral, breakout, and overperforming YouTube videos."""
         CALLS.append(("vidiq_outliers", {"keyword": keyword, "language": language, "limit": limit}))
         if keyword.startswith("md:"):  # formato real observado em 29/11/2026
@@ -86,8 +103,13 @@ def _server_app():  # type: ignore[no-untyped-def]
 
     @mcp.tool()
     def vidiq_trending_videos(
-        videoFormat: str, videoTitleLanguage: str | None = None, limit: int = 10
+        videoFormat: str,
+        videoTitleLanguage: str | None = None,
+        limit: int = 10,
+        viewCountMin: int | None = None,
+        subscriberCountMin: int | None = None,
     ) -> dict:
+        QUALITY.append({"viewCountMin": viewCountMin, "subscriberCountMin": subscriberCountMin})
         """Find YouTube videos gaining views rapidly."""
         CALLS.append(
             (
@@ -161,6 +183,7 @@ def _no_proxy(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     CALLS.clear()
+    QUALITY.clear()
 
 
 def _configured_tool_map() -> dict:
@@ -251,6 +274,13 @@ async def test_discovery_feeds_use_configured_map(mcp_url, ledger):
         {"keyword": "", "language": "ja", "limit": 40},
     )  # sem palavra-chave
     assert out.videos  # servidor de teste devolve a lista padrão
+    # filtros de qualidade do config real chegam à ferramenta
+    assert QUALITY[-1] == {
+        "contentType": "long",
+        "minViews": 20000,
+        "minSubscribers": 5000,
+        "minEngagementRate": 0.02,
+    }
     trend = await conn.discovery_feed("trending", language="pt", region=None, limit=80)
     name, args = CALLS[-1]
     assert name == "vidiq_trending_videos" and args == {
@@ -258,6 +288,7 @@ async def test_discovery_feeds_use_configured_map(mcp_url, ledger):
         "videoTitleLanguage": "pt",
         "limit": 50,
     }
+    assert QUALITY[-1] == {"viewCountMin": 20000, "subscriberCountMin": 5000}
     v = trend.videos[0]
     assert v.platform_id == "trendvideo1" and v.title == "Tendência" and v.language_hint == "pt"
     assert v.vendor_metrics["vph"] == 900.5 and v.published_at is not None
