@@ -362,7 +362,7 @@ class VidIQConnector(Connector):
     FEEDS: ClassVar[dict[str, str]] = {"outliers": "outlier_feed", "trending": "trending_feed"}
 
     async def discovery_feed(
-        self, kind: str, *, language: str | None, region: str | None, limit: int
+        self, kind: str, *, language: str | None, region: str | None, limit: int, category: str | None = None
     ) -> VideoSearchResult:
         key = self.FEEDS.get(kind)
         if key is None:

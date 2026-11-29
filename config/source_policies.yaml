@@ -64,12 +64,18 @@ vidiq:
   notes: >
     Apenas MCP (sem REST). Chave somente-leitura com Bearer funciona a partir do servidor
     (observado em 29/11/2026). vidiq_youtube_search devolve resultados brutos de busca do YouTube
-    obtidos pelo fornecedor. Termos de armazenamento, uso comercial e envio a IA não confirmados.
+    obtidos pelo fornecedor. Armazenamento, uso comercial e pontuação não confirmados.
   retention_days: 30
-  evidence_of_permission: null
+  # llm_input liberado por DECISÃO DO OPERADOR em 29/11/2026, após o teste de descoberta mostrar
+  # que, sem classificação, os resultados do vidIQ não são revisáveis (títulos em outros idiomas,
+  # sem assunto em português). Fundamento: o MCP é a única interface programática do vidIQ e é
+  # oferecido para entregar esses dados a assistentes de IA. Demais usos seguem pendentes.
+  evidence_of_permission: >
+    Decisão do operador (29/11/2026) para llm_input; https://vidiq.com/mcp/ (MCP destinado a
+    ferramentas de IA). scoring_input, derived_metric e aggregate continuam pendentes.
   data_classes:
-    outliers:       {display: allow, llm_input: pending, scoring_input: pending, derived_metric: pending, aggregate: pending}
-    youtube_search: {display: allow, llm_input: pending, scoring_input: pending, derived_metric: pending, aggregate: pending}
+    outliers:       {display: allow, llm_input: allow, scoring_input: pending, derived_metric: pending, aggregate: pending}
+    youtube_search: {display: allow, llm_input: allow, scoring_input: pending, derived_metric: pending, aggregate: pending}
     keywords:       {display: allow, llm_input: pending, scoring_input: pending, derived_metric: pending, aggregate: pending}
 
 # Avaliações qualitativas: humanas ou do LLM sobre dados com llm_input permitido.

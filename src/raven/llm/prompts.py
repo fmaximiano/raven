@@ -84,13 +84,17 @@ Regras:
 
 DISCOVERY_CLASSIFY = Prompt(
     "discovery_classify",
-    "2026-11-29.1",
+    "2026-11-29.2",
     """Tarefa: classificar vídeos que estão em alta, para descobrir assuntos que um estúdio de vídeos
 ORIGINAIS poderia explorar em outros idiomas. Para cada candidate_id recebido:
 - excluded_category: o id da categoria excluída em que o vídeo se encaixa claramente, ou "nenhuma".
   Use apenas ids da lista recebida. Na dúvida, "nenhuma".
-- topic_pt / topic_en: o ASSUNTO central (o conceito), não o título nem as marcas do criador.
-  Ex.: título "I Survived 7 Days in Hashima!!" → assunto "Ilha de Hashima e sua história".
+- topic_pt / topic_en: o ASSUNTO central (o conceito), não o título nem as marcas do criador, no
+  nível de UM vídeo explicativo: vídeos sobre aspectos do mesmo tema devem receber o mesmo assunto.
+  Ex.: "I Survived 7 Days in Hashima!!" → "Ilha de Hashima e sua história"; três vídeos sobre
+  cenas, vazamentos e personagens do mesmo filme → "Filme X: o que se sabe".
+- Esporte: boatos de transferência e resultados/rodadas do dia são notícia efêmera; história de
+  clubes, táticas, biografias e recordes são esporte perene e NÃO se encaixam nessa exclusão.
 - niche: nicho amplo e estável (1–4 palavras, pt-BR). Reutilize um dos nichos já conhecidos quando
   couber, para que o mesmo nicho tenha sempre o mesmo nome.
 - kids_content: se o vídeo é feito para crianças. Apenas sinalize; não é motivo de exclusão.

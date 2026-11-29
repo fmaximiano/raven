@@ -125,3 +125,16 @@ def test_llm_cache_purge():
     cache.put("k2", model="m", task="t", output={"b": 2})
     assert cache.purge_older_than(30) == 1
     assert cache.get("k1") is None and cache.get("k2") == {"b": 2}
+
+
+def test_compact_number_formatting():
+    from raven.pipeline.discovery_report import _compact
+
+    assert [_compact(x) for x in (None, 503, 2400, 999_999, 1_300_000, 10_050)] == [
+        "—",
+        "503",
+        "2.4K",
+        "1M",
+        "1.3M",
+        "10.1K",
+    ]

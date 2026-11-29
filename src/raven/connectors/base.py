@@ -162,10 +162,14 @@ class Connector(abc.ABC):
         raise self._unsupported(Capability.OUTLIER_SEARCH)
 
     async def discovery_feed(
-        self, kind: str, *, language: str | None, region: str | None, limit: int
+        self, kind: str, *, language: str | None, region: str | None, limit: int, category: str | None = None
     ) -> VideoSearchResult:
         """Feed sem palavra-chave (outliers, em alta, populares) para a descoberta aberta."""
         raise self._unsupported(Capability.DISCOVERY_FEED)
+
+    async def feed_categories(self, kind: str, region: str | None) -> list[tuple[str, str]]:
+        """Partições do feed (ex.: categorias do YouTube por país). Padrão: feed único, sem categoria."""
+        return [("", "geral")]
 
     async def search_trends(self, req: TrendsRequest) -> list[TrendSeries]:
         raise self._unsupported(Capability.SEARCH_TRENDS)

@@ -13,10 +13,10 @@
   <div class="checks">
     <label><input type="checkbox" name="feeds" value="outliers" checked> outliers do vidIQ (5 créditos/idioma)</label>
     <label><input type="checkbox" name="feeds" value="trending" checked> em alta do vidIQ (5 créditos/idioma)</label>
-    <label><input type="checkbox" name="feeds" value="popular" checked> em alta do YouTube (1 unidade/mercado)</label>
+    <label><input type="checkbox" name="feeds" value="popular" checked> em alta do YouTube, por categoria (~15 unidades/mercado)</label>
   </div>
   <label><input type="checkbox" name="simulate" value="true" {% if not openai_ok %}checked onclick="return false"{% endif %}> Simulado (sem custo, sem valor de evidência)</label>
-  <p class="hint">Com os 6 idiomas e os dois feeds do vidIQ: 60 créditos do vidIQ, 8 unidades do YouTube e alguns centavos de IA. Sem créditos do vidIQ, desmarque os feeds dele: o YouTube sozinho já funciona.</p>
+  <p class="hint">Com os 6 idiomas e os dois feeds do vidIQ: 60 créditos do vidIQ, ~120 unidades do YouTube (de 10.000/dia) e menos de US$ 1 de IA. Sem créditos do vidIQ, desmarque os feeds dele: o YouTube sozinho já funciona.</p>
   <button type="submit" {% if job %}disabled{% endif %}>Iniciar descoberta</button>
 </form>
 

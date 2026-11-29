@@ -59,8 +59,10 @@ class Candidate(BaseModel):
     published_at: str | None = None
     language: str
     markets: list[str] = Field(default_factory=list)
-    feeds: list[str] = Field(default_factory=list)  # "fonte:tipo:idioma|mercado"
+    feeds: list[str] = Field(default_factory=list)  # "fonte:tipo:idioma|mercado[:categoria]"
     breakout: float | None = None  # informado pela fonte (exibição)
+    views: float | None = None  # exibição: escala real por trás do breakout
+    channel_subscribers: float | None = None
     evidence_id: str
     llm_allowed: bool
     status: str = "nao_classificado"  # mantido | excluido | nao_classificado
@@ -78,6 +80,7 @@ class DiscoveredSubject(BaseModel):
     languages_not_seen: list[str]
     markets_seen: list[str]
     max_breakout: float | None
+    max_views: float | None = None
     formats: list[str]
     lifespan: str
     kids_content: bool
@@ -109,6 +112,10 @@ def _breakout(v: VideoRef) -> float | None:
         if isinstance(value, int | float):
             return float(value)
     return None
+
+
+def _num(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) else None
 
 
 def cluster(vectors: list[list[float]], threshold: float) -> list[list[int]]:
@@ -194,55 +201,85 @@ class Discoverer:
                     )
                     continue
                 for lang, market in self._feed_targets(source, kind, language):
-                    tag = f"{source}:{kind}:{market or lang}"
                     try:
-                        res = await conn.discovery_feed(
-                            kind, language=lang, region=market, limit=dc.feeds.get(kind, 30)
-                        )
+                        categories = await conn.feed_categories(kind, market)
                     except RECOVERABLE as exc:
                         result.issues.append(
-                            Issue(stage="descoberta", market=market, source=source, error=str(exc))
-                        )
-                        continue
-                    result.feed_counts[tag] = len(res.videos)
-                    if not res.videos and res.raw_excerpt:
-                        result.issues.append(
                             Issue(
-                                stage="descoberta",
-                                market=market,
-                                source=source,
-                                error=f"feed vazio: {res.raw_excerpt[:300]}",
+                                stage="descoberta", market=market, source=source, error=f"categorias: {exc}"
                             )
                         )
-                    for v in res.videos:
-                        bucket = by_lang[language]
-                        cand = bucket.get(v.platform_id)
-                        if cand is None:
-                            if len(bucket) >= dc.max_candidates_per_language:
-                                continue
-                            e = ev.add_video(
-                                v, market=market, language=language, extra={"role": "descoberta", "feed": tag}
+                        categories = [("", "geral")]
+                    for cid, ctitle in categories:
+                        if cid and cid in dc.youtube_skip_categories:
+                            continue  # equivalem às categorias excluídas (Música, Games)
+                        tag = f"{source}:{kind}:{market or lang}" + (f":{ctitle}" if cid else "")
+                        try:
+                            res = await conn.discovery_feed(
+                                kind,
+                                language=lang,
+                                region=market,
+                                limit=dc.feeds.get(kind, 30),
+                                category=cid or None,
                             )
-                            cand = Candidate(
-                                video_id=v.platform_id,
-                                title=v.title,
-                                channel=v.channel_title,
-                                url=e.url,
-                                published_at=v.published_at.isoformat() if v.published_at else None,
-                                language=language,
-                                breakout=_breakout(v),
-                                evidence_id=e.id,
-                                llm_allowed=ev.allows(e, Use.LLM_INPUT),
+                        except RECOVERABLE as exc:
+                            result.issues.append(
+                                Issue(stage="descoberta", market=market, source=source, error=f"{tag}: {exc}")
                             )
-                            bucket[v.platform_id] = cand
-                            descriptions[f"{v.platform_id}|{language}"] = (v.description or "")[:300]
-                        cand.feeds.append(tag)
-                        if market and market not in cand.markets:
-                            cand.markets.append(market)
-                        b = _breakout(v)
-                        if b is not None and (cand.breakout is None or b > cand.breakout):
-                            cand.breakout = b
+                            continue
+                        result.feed_counts[tag] = len(res.videos)
+                        if not res.videos and res.raw_excerpt and not cid:
+                            result.issues.append(
+                                Issue(
+                                    stage="descoberta",
+                                    market=market,
+                                    source=source,
+                                    error=f"feed vazio: {res.raw_excerpt[:300]}",
+                                )
+                            )
+                        self._absorb(res.videos, tag, language, market, by_lang[language], ev, descriptions)
         result.candidates = [c for bucket in by_lang.values() for c in bucket.values()]
+
+    def _absorb(
+        self,
+        videos: list[VideoRef],
+        tag: str,
+        language: str,
+        market: str | None,
+        bucket: dict[str, Candidate],
+        ev: EvidenceStore,
+        descriptions: dict[str, str],
+    ) -> None:
+        """Incorpora vídeos de um feed, sem repetição por idioma e respeitando o limite por idioma."""
+        for v in videos:
+            cand = bucket.get(v.platform_id)
+            if cand is None:
+                if len(bucket) >= self.cfg.discovery.max_candidates_per_language:
+                    continue
+                e = ev.add_video(
+                    v, market=market, language=language, extra={"role": "descoberta", "feed": tag}
+                )
+                cand = Candidate(
+                    video_id=v.platform_id,
+                    title=v.title,
+                    channel=v.channel_title,
+                    url=e.url,
+                    published_at=v.published_at.isoformat() if v.published_at else None,
+                    language=language,
+                    breakout=_breakout(v),
+                    views=_num(v.statistics.get("view_count")),
+                    channel_subscribers=_num(v.statistics.get("channel_subscribers")),
+                    evidence_id=e.id,
+                    llm_allowed=ev.allows(e, Use.LLM_INPUT),
+                )
+                bucket[v.platform_id] = cand
+                descriptions[f"{v.platform_id}|{language}"] = (v.description or "")[:300]
+            cand.feeds.append(tag)
+            if market and market not in cand.markets:
+                cand.markets.append(market)
+            b = _breakout(v)
+            if b is not None and (cand.breakout is None or b > cand.breakout):
+                cand.breakout = b
 
     # ---- 2. classificação --------------------------------------------------------------------
 
@@ -346,6 +383,7 @@ class Discoverer:
             for m in members:
                 niche_map[niche][m.language] += 1
             breakouts = [m.breakout for m in members if m.breakout is not None]
+            views = [m.views for m in members if m.views is not None]
             subjects.append(
                 DiscoveredSubject(
                     id=f"d-{stable_id(lead.topic_en.lower())}",
@@ -358,6 +396,7 @@ class Discoverer:
                     languages_not_seen=[lang for lang in req.languages if lang not in langs],
                     markets_seen=sorted({mk for m in members for mk in m.markets}),
                     max_breakout=max(breakouts) if breakouts else None,
+                    max_views=max(views) if views else None,
                     formats=sorted({x.format for x in cls}),
                     lifespan=Counter(x.lifespan for x in cls).most_common(1)[0][0],
                     kids_content=any(x.kids_content for x in cls),

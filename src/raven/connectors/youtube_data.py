@@ -227,8 +227,24 @@ class YouTubeDataConnector(Connector):
             request_ref=data.get("etag"),
         )
 
+    async def feed_categories(self, kind: str, region: str | None) -> list[tuple[str, str]]:
+        """Categorias atribuíveis no país (videoCategories.list, 1 unidade)."""
+        if kind != "popular" or not region:
+            return [("", "geral")]
+        data = await self._get(
+            "videoCategories.list",
+            "/videoCategories",
+            {"part": "snippet", "regionCode": region.upper(), "hl": "pt_BR"},
+        )
+        cats = [
+            (str(item["id"]), (item.get("snippet") or {}).get("title", str(item["id"])))
+            for item in data.get("items", [])
+            if (item.get("snippet") or {}).get("assignable")
+        ]
+        return cats or [("", "geral")]
+
     async def discovery_feed(
-        self, kind: str, *, language: str | None, region: str | None, limit: int
+        self, kind: str, *, language: str | None, region: str | None, limit: int, category: str | None = None
     ) -> VideoSearchResult:
         """Lista oficial de vídeos em alta por país (1 unidade). Exibida e classificada; nenhuma
         métrica derivada é calculada a partir dela (política III.E.4.h)."""
@@ -237,16 +253,15 @@ class YouTubeDataConnector(Connector):
         if not region:
             raise CapabilityNotSupported(SOURCE_ID, "mostPopular exige regionCode")
         t0 = time.perf_counter()
-        data = await self._get(
-            "videos.list",
-            "/videos",
-            {
-                "part": "snippet,statistics,contentDetails",
-                "chart": "mostPopular",
-                "regionCode": region.upper(),
-                "maxResults": max(1, min(limit, 50)),
-            },
-        )
+        params: dict[str, Any] = {
+            "part": "snippet,statistics,contentDetails",
+            "chart": "mostPopular",
+            "regionCode": region.upper(),
+            "maxResults": max(1, min(limit, 50)),
+        }
+        if category:
+            params["videoCategoryId"] = category
+        data = await self._get("videos.list", "/videos", params)
         videos = [
             self._from_snippet(
                 item["id"],
@@ -262,7 +277,9 @@ class YouTubeDataConnector(Connector):
             videos=videos,
             cost=CallCost(units=1, unit="quota_units", usd=0.0),
             latency_ms=(time.perf_counter() - t0) * 1000,
-            applied_filters={"chart": "mostPopular", "regionCode": region.upper()},
+            applied_filters={
+                k: v for k, v in params.items() if k in ("chart", "regionCode", "videoCategoryId")
+            },
             ignored_filters=["language"] if language else [],
             request_ref=data.get("etag"),
             raw_excerpt=None if videos else str(data)[:2000],
