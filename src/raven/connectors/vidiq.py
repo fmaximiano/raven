@@ -20,7 +20,7 @@ import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from raven.connectors.base import (
     AuthError,
@@ -99,7 +99,8 @@ class VidIQConnector(Connector):
         connector_version="0.1.0",
         api_version="mcp",
         status=ConnectorStatus.REAL,
-        capabilities=[Capability.OUTLIER_SEARCH, Capability.VIDEO_SEARCH],
+        capabilities=[Capability.OUTLIER_SEARCH, Capability.VIDEO_SEARCH, Capability.DISCOVERY_FEED],
+        feed_kinds=["outliers", "trending"],
         supports_language_filter=True,  # vidiq_outliers.language
         supports_region_filter=True,  # vidiq_youtube_search.regionCode
         data_classes=["outliers", "youtube_search"],
@@ -277,11 +278,12 @@ class VidIQConnector(Connector):
         ignored = [f for f, v in requested.items() if v and f not in used]
         return args, ignored
 
-    async def _call_mapped(self, capability: Capability, req: VideoSearchRequest) -> VideoSearchResult:
-        spec = self.tool_map.get(capability.value)
+    async def _call_mapped(self, capability: Capability | str, req: VideoSearchRequest) -> VideoSearchResult:
+        key = capability.value if isinstance(capability, Capability) else capability
+        spec = self.tool_map.get(key)
         if not spec:
             raise CapabilityNotSupported(
-                SOURCE_ID, f"tool_map.{capability.value} não configurado (veja o catálogo em Fontes)"
+                SOURCE_ID, f"tool_map.{key} não configurado (veja o catálogo em Fontes)"
             )
         credits = int(spec.get("credits", RESEARCH_CREDITS))
         used = self.ledger.units_since(SOURCE_ID, start_of_utc_day())
@@ -356,6 +358,22 @@ class VidIQConnector(Connector):
 
     async def search_outliers(self, req: VideoSearchRequest) -> VideoSearchResult:
         return await self._call_mapped(Capability.OUTLIER_SEARCH, req)
+
+    FEEDS: ClassVar[dict[str, str]] = {"outliers": "outlier_feed", "trending": "trending_feed"}
+
+    async def discovery_feed(
+        self, kind: str, *, language: str | None, region: str | None, limit: int
+    ) -> VideoSearchResult:
+        key = self.FEEDS.get(kind)
+        if key is None:
+            raise CapabilityNotSupported(SOURCE_ID, f"feed desconhecido: {kind}")
+        spec = self.tool_map.get(key) or {}
+        langs = spec.get("languages")
+        if language and langs and language not in langs:
+            raise CapabilityNotSupported(SOURCE_ID, f"{spec.get('tool')} não aceita o idioma {language}")
+        return await self._call_mapped(
+            key, VideoSearchRequest(query="", language=language, region=region, max_results=limit)
+        )
 
     async def search_videos(self, req: VideoSearchRequest) -> VideoSearchResult:
         cap = (

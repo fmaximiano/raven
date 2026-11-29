@@ -4,7 +4,7 @@
 
 ## 1. Resumo
 
-O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 92 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
+O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 103 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
 
 A verificação documental trouxe três achados que **mudam o plano**:
 
@@ -35,7 +35,7 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | Imagem Docker para o Railway | Construída e executada localmente (volume, permissões, health check, fluxo completo) | `Dockerfile`, `docs/deploy-railway.md` |
 | Docker Compose, PostgreSQL | Adiados para a Fase 1 | — |
 
-Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **92 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
+Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **103 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
 
 ## 2.1 Testes autenticados (Etapa A, 29/11/2026)
 
@@ -144,10 +144,9 @@ uv run raven costs
 
 ## 8. Próxima entrega recomendada
 
-**Ajuste de método proposto (depende de decisão do operador):** separar o benchmark em dois protocolos, porque as fontes cumprem papéis diferentes:
+**Decisão tomada (29/11/2026):** em vez de um segundo protocolo de benchmark, foi implementada a **descoberta aberta** (ADR-09). O RAVEN passa a trazer os assuntos e nichos, sem lista pré-definida, filtrando só as categorias excluídas pelo operador. O benchmark de equivalentes continua valendo para a etapa de busca multilíngue, mas deve usar assuntos vindos da descoberta, e não a amostra escolhida pelo desenvolvedor.
 
-1. **Equivalentes e concorrência** (YouTube, SERP do DataForSEO, `vidiq_youtube_search`): rótulo atual, 2 = mesmo assunto.
-2. **Descoberta de pautas** (`vidiq_outliers`, OutlierKit): rótulo de utilidade editorial (2 = pauta aproveitável no nicho; 1 = vizinha, só inspira; 0 = fora do nicho), sem exigir o assunto exato.
+**Pendente de decisão do operador:** liberar `llm_input` para os dados do vidIQ em `config/source_policies.yaml`. Sem isso, a descoberta só classifica os vídeos da lista em alta do YouTube; os do vidIQ ficam listados para revisão manual.
 
 
 **Incremento 2 da Fase 0, logo após a Etapa A:**

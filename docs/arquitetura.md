@@ -14,6 +14,16 @@ Registro curto das decisões técnicas. Cada item: contexto, decisão, consequê
 **Decisão.** Cada execução grava artefatos auditáveis em `data/runs/<run_id>/` (manifesto, evidências JSONL, chamadas de modelo, falhas, custos, dossiê). Consumo e cotas ficam num ledger SQLite (`data/ledger.sqlite3`); cache de LLM em `data/llm_cache.sqlite3`.
 **Consequência.** A Fase 1 começa pela migração para PostgreSQL (tabelas `UsageCosts`, `Evidence`, `ResearchRuns`, `ModelExecutions` etc.) com base em dados reais.
 
+## ADR-09 — Descoberta aberta, sem nichos pré-definidos
+
+**Contexto.** O operador esperava que o RAVEN trouxesse os assuntos (e os nichos), em vez de comparar uma lista dada. Os benchmarks mostraram que `vidiq_outliers` devolve vídeos vizinhos em alta, adequados à descoberta, não à busca de equivalentes. Decisão do operador (29/11/2026): filtrar só por categorias excluídas; conteúdo infantil fica, sinalizado.
+**Decisão.** `pipeline/discovery.py`: feeds sem palavra-chave (outliers e em alta do vidIQ; lista oficial em alta do YouTube por país) → classificação por LLM (assunto, nicho, formato, sinais) → exclusão **pelo código** a partir de `discovery.excluded_categories` → agrupamento em assuntos por embeddings → mapa nicho × idioma → fila de revisão. Os nichos de `raven.yaml` viram preferência, não filtro. Cada assunto pode seguir para a investigação nos mercados dos idiomas em que **não** apareceu.
+**Consequências.**
+- Só vai ao LLM o que a política permite. Com `llm_input` do vidIQ pendente, os vídeos dele aparecem como "não classificados (política)" para revisão manual. Liberar esse uso é decisão do operador.
+- A ordem da fila é conveniência de revisão, não score: nenhuma métrica nova é calculada a partir de dados das fontes, e as estatísticas do YouTube não vão ao LLM.
+- Ausência de um assunto num feed não prova ausência de oferta: a investigação confirma.
+- A amostra fixa de 30 assuntos (`benchmark_subjects.yaml`) foi escolhida pelo desenvolvedor como instrumento de medição. Os próximos benchmarks devem usar assuntos vindos da descoberta.
+
 ## ADR-08 — Hospedagem no Railway com imagem portável
 
 **Contexto.** Decisão do operador (26/11/2026): hospedar no Railway em vez da VPS Orion, mantendo a migração simples.

@@ -83,6 +83,20 @@ class MatchingConfig(BaseModel):
     queries_per_language: int = 2
 
 
+class ExcludedCategory(BaseModel):
+    id: str
+    label: str
+
+
+class DiscoveryConfig(BaseModel):
+    languages: list[str] = Field(default_factory=lambda: ["en", "es", "pt", "de", "ja", "fr"])
+    excluded_categories: list[ExcludedCategory] = Field(default_factory=list)
+    feeds: dict[str, int] = Field(default_factory=lambda: {"outliers": 30, "trending": 30, "popular": 30})
+    max_candidates_per_language: int = 60
+    classification_batch: int = 30
+    cluster_similarity: float = 0.82
+
+
 class BenchmarkConfig(BaseModel):
     sample_file: str = "config/benchmark_subjects.yaml"
     results_per_query: int = 20
@@ -99,6 +113,7 @@ class AppConfig(BaseModel):
     budgets: Budgets
     matching: MatchingConfig = MatchingConfig()
     sources: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    discovery: DiscoveryConfig = DiscoveryConfig()
     benchmark: BenchmarkConfig = BenchmarkConfig()
 
     def source_settings(self, source_id: str) -> dict[str, Any]:

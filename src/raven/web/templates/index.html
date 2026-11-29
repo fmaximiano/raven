@@ -11,7 +11,7 @@
     {% for r in runs %}
       <tr>
         <td>{{ r.when.strftime('%d/%m %H:%M') }}</td>
-        <td>{{ 'Investigação' if r.kind == 'investigation' else 'Benchmark' }}
+        <td>{{ {'investigation': 'Investigação', 'benchmark': 'Benchmark', 'discovery': 'Descoberta'}.get(r.kind, r.kind) }}
           {% if r.simulated %}<span class="tag sim">simulado</span>{% endif %}</td>
         <td>{{ r.subject }}</td>
         <td class="muted">{{ r.sources | join(', ') }}</td>
