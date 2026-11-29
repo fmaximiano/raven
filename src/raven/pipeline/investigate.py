@@ -291,7 +291,11 @@ class Investigator:
                 mid = out[-1].id.replace("V-", "M-", 1)
                 if mid in ev:
                     metrics_ev.append(ev.get(mid))
-                mult = (v.vendor_metrics.get("outlier") or {}).get("outlierMultiplier")
+                # OutlierKit: outlier.outlierMultiplier; vidIQ: outlierScore (escala do fornecedor,
+                # tratada como múltiplo da média do canal — a confirmar com dados reais).
+                mult = (v.vendor_metrics.get("outlier") or {}).get(
+                    "outlierMultiplier"
+                ) or v.vendor_metrics.get("outlierScore")
                 if isinstance(mult, int | float):
                     multipliers.append(float(mult))
         if multipliers:

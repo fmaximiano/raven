@@ -107,8 +107,22 @@ sources:
     enabled: true
     mcp_url: https://mcp.vidiq.com/mcp
     credits_per_day: 150
-    # Tool names e parâmetros NÃO documentados publicamente: descobrir com `raven sources tools vidiq`
-    tool_map: {}
+    # Mapeamento conferido no catálogo tools/list de 29/11/2026 (botão "Baixar catálogo" em Fontes).
+    # Placeholders: {query}, {limit}, {language}, {region}, {published_after}.
+    tool_map:
+      outlier_search:
+        tool: vidiq_outliers
+        args: {keyword: "{query}", language: "{language}", limit: "{limit}"}
+        languages: [en, es, ko, de, hi, ar, th, pl, it, ja, fr, tr, ru, pt, uk]
+        max_limit: 100
+        credits: 5
+        data_class: outliers
+      video_search:
+        tool: vidiq_youtube_search
+        args: {query: "{query}", regionCode: "{region}", type: [video], limit: "{limit}", publishedAfter: "{published_after}"}
+        max_limit: 50
+        credits: 5
+        data_class: youtube_search
 
 benchmark:
   sample_file: config/benchmark_subjects.yaml

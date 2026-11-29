@@ -45,8 +45,18 @@ Fontes: [API docs](https://outlierkit.com/api-docs), [planos](https://outlierkit
 Fontes: [MCP](https://vidiq.com/mcp/), [artigo de suporte](https://support.vidiq.com/en/articles/15082430-vidiq-mcp), [planos](https://vidiq.com/plans/).
 
 - ✅ Servidor MCP remoto `https://mcp.vidiq.com/mcp`; OAuth ou chave **somente-leitura**. MCP disponível em todos os planos, inclusive o Free (150 créditos/mês). Pesquisa (keywords, outliers, estatísticas) custa 5 créditos/chamada. MAX: 6.000 créditos/mês (US$ 39/mês no anual).
-- ❌ Não há REST documentado. Cabeçalho da chave, transporte exato, parâmetros das ferramentas, filtros de idioma/país e formato de resposta não estão documentados. O conector está como **somente interface** até `raven sources tools vidiq` revelar o catálogo real.
+- ❌ Não há REST documentado.
 - ❌ Termos de armazenamento, uso comercial e automação não verificados (termos gerais não lidos).
+
+**Observado em 29/11/2026** (teste autenticado pelo Railway + catálogo `tools/list`, 88 ferramentas):
+
+- ✅ A chave somente-leitura com `Authorization: Bearer` **funciona a partir do servidor**. O uso em backend, que não era documentado, está confirmado.
+- ✅ `vidiq_outliers` (5 créditos): `keyword`, `language` (idioma do **título**; en, es, ko, de, hi, ar, th, pl, it, ja, fr, tr, ru, pt, uk), `limit` até 100, `publishedWithin`, `contentType`, filtros de inscritos, views e engajamento. Sem `output_schema` publicado.
+- ⚠️ No `vidiq_outliers`, buscas **fora do inglês cobrem só os últimos 6 meses**. Pode esconder sucessos antigos de temas perenes em JA/DE/FR; o benchmark deve medir isso.
+- ⚠️ No `vidiq_outliers`, `channelCountry` é o **país-sede do canal**, não o público. O RAVEN não o usa como filtro de mercado.
+- ✅ `vidiq_youtube_search` (5 créditos): busca geral com `regionCode`, `type`, datas e `limit` até 50, **sem filtro de idioma**. Saída documentada (`results[]` com `kind`, `id`, `title`, `viewCount`, `outlierScore`…).
+- ✅ `vidiq_keyword_research` (5 créditos): volume, concorrência e volume por país (`country`). É candidato a sinal de demanda alternativo ao Trends, ainda não integrado (saída sem schema).
+- ✅ `vidiq_balance`: saldo de créditos, sem custo.
 
 ## OpenAI
 

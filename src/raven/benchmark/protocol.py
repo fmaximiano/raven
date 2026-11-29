@@ -192,11 +192,9 @@ class BenchmarkRunner:
         req = VideoSearchRequest(query=query, language=lang, region=market, max_results=k)
         t0 = time.perf_counter()
         try:
-            res = await (
-                conn.search_videos(req)
-                if conn.supports(Capability.VIDEO_SEARCH)
-                else conn.search_outliers(req)
-            )
+            # Fornecedores especializados são medidos pela função que os diferencia (outliers).
+            specialized = conn.supports(Capability.OUTLIER_SEARCH)
+            res = await (conn.search_outliers(req) if specialized else conn.search_videos(req))
         except (NotConfigured, BudgetExceeded) as exc:
             blocked.add(provider)
             return BenchmarkCall(**base, ok=False, blocked=True, error=str(exc))

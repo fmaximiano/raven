@@ -4,7 +4,7 @@
 
 ## 1. Resumo
 
-O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 65 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
+O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 76 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
 
 A verificação documental trouxe três achados que **mudam o plano**:
 
@@ -22,7 +22,7 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | YouTube Data API (busca + detalhes, cota de 100 buscas/dia) | Implementado; **não testado com credencial** | 6 testes de contrato com respostas no formato documentado |
 | DataForSEO (Trends YouTube + SERP YouTube) | Implementado; **não testado com credencial** | 5 testes de contrato |
 | OutlierKit (outliers/search, refresh, vídeos) | Implementado; **não testado com credencial** | 3 testes de contrato |
-| vidIQ (MCP) | **Somente interface**: descoberta de ferramentas pronta; mapeamento depende do catálogo real | 2 testes |
+| vidIQ (MCP) | Implementado; **autenticação real confirmada** (29/11); buscas mapeadas pelo catálogo real, mas ainda não executadas contra o vidIQ | 9 testes, incluindo servidor MCP real local |
 | Google Trends API alpha · YouTube Analytics | Não implementados (acesso não concedido · Fase 4) | — |
 | Política de uso por fonte com herança (anti-"lavagem" via LLM) | Implementado e testado | `policy.py`, `pipeline/evidence.py`; 7 testes |
 | LLM (Responses API, roteamento, cache, orçamento, custos) | Implementado; **não testado com credencial** | SDK conferido; 4 testes com SDK falso |
@@ -31,11 +31,25 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | Investigação ponta a ponta + dossiê | Implementado; executado **apenas simulado** | `raven investigate --simulate`; 5 testes e2e |
 | Protocolo de benchmark (30 assuntos × 6 idiomas) + rotulagem humana + relatório | Implementado; executado **apenas simulado** | `raven benchmark run --simulate`; 1 teste e2e |
 | Retenção/expiração por fonte (execuções e cache de LLM) | Implementado e testado | `raven data purge` |
-| Interface web (execuções, dossiês, disparo de tarefas, rotulagem, fontes, custos) | Implementada e testada | `raven web`; 11 testes |
+| Interface web (execuções, dossiês, disparo de tarefas, rotulagem, fontes, custos) | Implementada e testada | `raven web`; 16 testes |
 | Imagem Docker para o Railway | Construída e executada localmente (volume, permissões, health check, fluxo completo) | `Dockerfile`, `docs/deploy-railway.md` |
 | Docker Compose, PostgreSQL | Adiados para a Fase 1 | — |
 
-Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **65 aprovados**. Os 5 testes `live` foram pulados por falta de credenciais.
+Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **76 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
+
+## 2.1 Testes autenticados (Etapa A, 29/11/2026)
+
+Teste de autenticação real pela interface no Railway:
+
+| Fonte | Resultado | Observação |
+|---|---|---|
+| YouTube Data API | ✅ autenticado | `videos.list` respondeu (1 unidade) |
+| vidIQ (MCP) | ✅ autenticado | 88 ferramentas listadas, sem custo de créditos |
+| DataForSEO | ❌ 401 (código 40100) | Credencial recusada; ver seção 6 |
+| OutlierKit | — | Sem API no plano gratuito |
+| OpenAI | credencial presente | Ainda não exercitada (a primeira investigação real faz isso) |
+
+Com isso, **pelo menos uma fonte especializada (vidIQ) está acessível**, que é parte do critério de aceite. Ainda falta mostrar que ela é **utilizável** (cobertura e relevância no benchmark) e confirmar as condições de uso.
 
 ## 3. O que a configuração padrão produz hoje
 

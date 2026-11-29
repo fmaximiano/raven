@@ -62,12 +62,14 @@ vidiq:
   docs:
     - https://support.vidiq.com/en/articles/15082430-vidiq-mcp
   notes: >
-    Apenas MCP documentado (sem REST). Uso headless com chave somente-leitura não documentado;
-    cabeçalho da chave não informado. Termos de armazenamento e uso comercial não verificados.
+    Apenas MCP (sem REST). Chave somente-leitura com Bearer funciona a partir do servidor
+    (observado em 29/11/2026). vidiq_youtube_search devolve resultados brutos de busca do YouTube
+    obtidos pelo fornecedor. Termos de armazenamento, uso comercial e envio a IA não confirmados.
   retention_days: 30
   evidence_of_permission: null
   data_classes:
     outliers:       {display: allow, llm_input: pending, scoring_input: pending, derived_metric: pending, aggregate: pending}
+    youtube_search: {display: allow, llm_input: pending, scoring_input: pending, derived_metric: pending, aggregate: pending}
     keywords:       {display: allow, llm_input: pending, scoring_input: pending, derived_metric: pending, aggregate: pending}
 
 # Avaliações qualitativas: humanas ou do LLM sobre dados com llm_input permitido.

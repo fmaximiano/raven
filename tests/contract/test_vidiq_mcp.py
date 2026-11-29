@@ -1,47 +1,88 @@
 """Conector do vidIQ contra um servidor MCP REAL (SDK v2) rodando localmente via HTTP.
 
-Não reproduz o catálogo do vidIQ (não documentado); valida o caminho completo do cliente:
-autenticação por cabeçalho, initialize, tools/list com paginação, tools/call e leitura do
-resultado com os nomes de campos do SDK v2. Foi um campo da v1 (`inputSchema`) que derrubou a
-página de fontes em produção.
+As ferramentas falsas têm os mesmos nomes, parâmetros e formatos de saída das ferramentas reais
+(catálogo tools/list do vidIQ de 29/11/2026). Valida o caminho completo do cliente: autenticação
+por cabeçalho, initialize, tools/list com paginação, tools/call, leitura de conteúdo estruturado
+e de texto JSON, e erro explícito quando a resposta não é JSON.
 """
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 import uvicorn
+import yaml
 from mcp.server.mcpserver import MCPServer
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from raven.connectors.base import VideoSearchRequest
+from raven.connectors.base import BadResponse, VideoSearchRequest
 from raven.connectors.vidiq import VidIQConnector
+from raven.settings import PROJECT_ROOT
 
 GOOD_KEY = "chave-valida"
+CALLS: list[tuple[str, dict]] = []
 
 
 def _server_app():  # type: ignore[no-untyped-def]
     mcp = MCPServer("vidiq-falso")
 
-    @mcp.tool()
-    def outliers(query: str, limit: int = 10) -> dict:
-        """Vídeos com desempenho excepcional."""
-        return {
-            "videos": [
-                {"videoId": "abcdefghijk", "title": f"{query} explicado", "views": 1000, "outlierScore": 7.5},
-                {"videoId": "bcdefghijkl", "title": f"{query} em 10 minutos", "views": 500},
-            ][:limit]
-        }
+    # Sem output_schema no vidIQ real: devolve texto JSON (conteúdo não estruturado).
+    @mcp.tool(structured_output=False)
+    def vidiq_outliers(keyword: str = "", language: str | None = None, limit: int = 20) -> str:
+        """Find viral, breakout, and overperforming YouTube videos."""
+        CALLS.append(("vidiq_outliers", {"keyword": keyword, "language": language, "limit": limit}))
+        videos = [
+            {
+                "videoId": "abcdefghijk",
+                "title": f"{keyword} explicado",
+                "viewCount": 1000,
+                "outlierScore": 7.5,
+                "channelTitle": "Canal A",
+                "publishedAt": "2026-06-01T00:00:00Z",
+            },
+            {
+                "videoId": "bcdefghijkl",
+                "title": f"{keyword} em 10 minutos",
+                "viewCount": 500,
+                "outlierScore": 2.1,
+            },
+        ]
+        return json.dumps({"videos": videos[:limit]})
 
     @mcp.tool()
-    def credit_balance() -> dict:
-        """Saldo de créditos."""
-        return {"credits": 150}
+    def vidiq_youtube_search(
+        query: str, type: list[str] | None = None, regionCode: str | None = None, limit: int = 10
+    ) -> dict:
+        """Search all of YouTube for videos, channels, or playlists."""
+        CALLS.append(
+            ("vidiq_youtube_search", {"query": query, "type": type, "regionCode": regionCode, "limit": limit})
+        )
+        return {
+            "results": [
+                {"kind": "channel", "id": "UCxxxxxxxxxxxxxxxxxxxxxx", "title": "Canal sobre " + query},
+                {
+                    "kind": "video",
+                    "id": "cdefghijklm",
+                    "title": query + " documentário",
+                    "viewCount": 42,
+                    "channelTitle": "Canal B",
+                    "publishedAt": "2025-01-02T00:00:00Z",
+                    "outlierScore": 1.2,
+                },
+            ]
+        }
+
+    @mcp.tool(structured_output=False)
+    def vidiq_texto(keyword: str = "") -> str:
+        """Ferramenta que responde em Markdown (para testar resposta ilegível)."""
+        return "## Resultados\n1. Vídeo bom"
 
     app = mcp.streamable_http_app()
 
@@ -75,35 +116,71 @@ def mcp_url() -> Iterator[str]:
 def _no_proxy(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    CALLS.clear()
+
+
+def _configured_tool_map() -> dict:
+    """Usa o mapeamento REAL de config/raven.yaml — o teste falha se a configuração divergir."""
+    cfg = yaml.safe_load(Path(PROJECT_ROOT / "config" / "raven.yaml").read_text(encoding="utf-8"))
+    return cfg["sources"]["vidiq"]["tool_map"]
 
 
 async def test_check_lists_tools_with_v2_fields(mcp_url, ledger):
     conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url)
     report = await conn.check(live=True)
     assert report.authenticated is True, report.detail
-    assert set(report.observed["tools"]) == {"outliers", "credit_balance"}
-    tools = await conn.list_tools()
-    by_name = {t["name"]: t for t in tools}
-    assert by_name["outliers"]["input_schema"]["properties"]["query"]["type"] == "string"
-    assert by_name["outliers"]["description"] == "Vídeos com desempenho excepcional."
+    assert set(report.observed["tools"]) == {"vidiq_outliers", "vidiq_youtube_search", "vidiq_texto"}
+    tools = {t["name"]: t for t in await conn.list_tools()}
+    assert tools["vidiq_outliers"]["input_schema"]["properties"]["keyword"]["type"] == "string"
 
 
 async def test_wrong_key_is_reported_clearly(mcp_url, ledger):
     report = await VidIQConnector("errada", ledger, mcp_url=mcp_url).check(live=True)
     assert report.authenticated is False
-    assert "TaskGroup" not in report.detail  # a causa real, não o invólucro do anyio
-    assert "401" in report.detail or "nauthorized" in report.detail
+    assert "TaskGroup" not in report.detail
+    assert "401" in report.detail
 
 
-async def test_search_via_tool_map(mcp_url, ledger):
+async def test_outliers_with_configured_map(mcp_url, ledger):
+    conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url, tool_map=_configured_tool_map())
+    res = await conn.search_outliers(
+        VideoSearchRequest(query="軍艦島 歴史", language="ja", region="JP", max_results=5)
+    )
+    assert CALLS[-1] == ("vidiq_outliers", {"keyword": "軍艦島 歴史", "language": "ja", "limit": 5})
+    assert [v.platform_id for v in res.videos] == ["abcdefghijk", "bcdefghijkl"]
+    v = res.videos[0]
+    assert v.vendor_metrics == {"outlierScore": 7.5} and v.statistics["view_count"] == 1000
+    assert v.published_at is not None and v.provenance.data_class == "outliers"
+    assert res.ignored_filters == ["region"]  # país não é enviado a outliers (channelCountry ≠ mercado)
+    assert res.cost.units == 5
+
+
+async def test_unsupported_language_is_not_sent(mcp_url, ledger):
+    conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url, tool_map=_configured_tool_map())
+    res = await conn.search_outliers(VideoSearchRequest(query="x", language="sv", max_results=3))
+    assert "language" not in CALLS[-1][1] or CALLS[-1][1]["language"] is None
+    assert res.ignored_filters == ["language"]
+
+
+async def test_youtube_search_filters_videos_and_uses_region(mcp_url, ledger):
+    conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url, tool_map=_configured_tool_map())
+    res = await conn.search_videos(
+        VideoSearchRequest(query="Hashima", language="pt", region="br", max_results=80)
+    )
+    name, args = CALLS[-1]
+    assert name == "vidiq_youtube_search"
+    assert args["regionCode"] == "BR" and args["type"] == ["video"] and args["limit"] == 50  # max_limit
+    assert [v.platform_id for v in res.videos] == ["cdefghijklm"]  # canal descartado
+    assert res.videos[0].provenance.data_class == "youtube_search"
+    assert res.ignored_filters == ["language"]
+
+
+async def test_non_json_response_is_an_error_not_zero_results(mcp_url, ledger):
     conn = VidIQConnector(
         GOOD_KEY,
         ledger,
         mcp_url=mcp_url,
-        tool_map={"outlier_search": {"tool": "outliers", "args": {"query": "{query}", "limit": "{limit}"}}},
+        tool_map={"outlier_search": {"tool": "vidiq_texto", "args": {"keyword": "{query}"}}},
     )
-    res = await conn.search_outliers(VideoSearchRequest(query="Hashima", language="ja", max_results=5))
-    assert [v.platform_id for v in res.videos] == ["abcdefghijk", "bcdefghijkl"]
-    assert res.videos[0].vendor_metrics == {"outlierScore": 7.5}
-    assert res.ignored_filters == ["language"]  # a ferramenta não recebeu o filtro de idioma
-    assert res.cost.units == 5
+    with pytest.raises(BadResponse, match="não é JSON"):
+        await conn.search_outliers(VideoSearchRequest(query="x"))
