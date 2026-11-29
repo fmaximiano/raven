@@ -281,3 +281,94 @@ async def test_youtube_popular_requires_region(ledger):
         await YouTubeDataConnector("K", ledger).discovery_feed(
             "popular", language="en", region=None, limit=10
         )
+
+
+def test_duration_parsing():
+    from raven.pipeline.discovery import duration_seconds
+
+    assert duration_seconds("PT45S") == 45
+    assert duration_seconds("PT12M3S") == 723
+    assert duration_seconds("PT1H2M") == 3720
+    assert duration_seconds("P1DT1S") == 86401
+    assert duration_seconds("12:29") == 749
+    assert duration_seconds("1:04:56") == 3896
+    assert duration_seconds(None) is None and duration_seconds("abc") is None
+
+
+@respx.mock
+async def test_category_without_chart_and_shorts_are_handled(cfg, policies, ledger, store):
+    respx.get(f"{YT}/videoCategories").respond(
+        json={
+            "items": [
+                {"id": "27", "snippet": {"title": "Educação", "assignable": True}},
+                {"id": "28", "snippet": {"title": "Ciência e tecnologia", "assignable": True}},
+            ]
+        }
+    )
+
+    def videos(request):  # type: ignore[no-untyped-def]
+        import httpx
+
+        if request.url.params.get("videoCategoryId") == "27":
+            return httpx.Response(
+                404,
+                json={
+                    "error": {
+                        "message": "Requested entity was not found.",
+                        "errors": [{"reason": "notFound"}],
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "LONGVIDEO01",
+                        "snippet": {"title": "Why garbage trucks have two steering wheels"},
+                        "statistics": {"viewCount": "6700000"},
+                        "contentDetails": {"duration": "PT9M10S"},
+                    },
+                    {
+                        "id": "SHORTVIDEO1",
+                        "snippet": {"title": "dog in pillow fort"},
+                        "statistics": {"viewCount": "27900000"},
+                        "contentDetails": {"duration": "PT38S"},
+                    },
+                ]
+            },
+        )
+
+    respx.get(f"{YT}/videos").mock(side_effect=videos)
+    conns = {"youtube_data": YouTubeDataConnector("K", ledger, min_interval_s=0)}
+    res = await Discoverer(cfg, policies, conns, FakeLLM(heuristic_handler), store, ledger).run(
+        DiscoveryRequest(languages=["ja"], feeds=[("youtube_data", "popular")])
+    )
+    assert [c.video_id for c in res.candidates] == ["LONGVIDEO01"]  # Short descartado
+    assert res.shorts_skipped == 1
+    assert res.categories_without_chart == ["JP: Educação"]
+    assert not res.issues  # categoria sem lista não é falha
+    report = (store.root / res.run_id / "report.md").read_text(encoding="utf-8")
+    assert "Descartados por duração" in report and "Categorias sem lista em alta" in report
+
+
+class BalancedVidIQ(FakeVidIQ):
+    def __init__(self) -> None:
+        super().__init__()
+        self.balance_value = 140.0
+
+    async def real_balance(self, max_age_s: float = 60.0) -> float | None:
+        return self.balance_value
+
+    async def discovery_feed(self, kind, *, language, region, limit, category=None):  # type: ignore[no-untyped-def]
+        self.balance_value -= 3  # o fornecedor cobrou menos do que o documentado (5)
+        return await super().discovery_feed(kind, language=language, region=region, limit=limit)
+
+
+async def test_report_shows_real_vs_estimated_vendor_consumption(cfg, policies, ledger, store):
+    res = await Discoverer(
+        cfg, policies, {"vidiq": BalancedVidIQ()}, FakeLLM(heuristic_handler), store, ledger
+    ).run(DiscoveryRequest(languages=["en", "ja"], feeds=[("vidiq", "outliers")]))
+    assert res.vendor_balances["vidiq"] == {"antes": 140.0, "depois": 134.0}
+    report = (store.root / res.run_id / "report.md").read_text(encoding="utf-8")
+    assert "consumo real **6**" in report

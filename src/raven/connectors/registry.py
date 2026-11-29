@@ -90,7 +90,7 @@ def build_connectors(
             ledger,
             mcp_url=str(vq.get("mcp_url", "https://mcp.vidiq.com/mcp")),
             tool_map=vq.get("tool_map") or {},
-            credits_per_day=int(vq.get("credits_per_day", 150)),
+            credits_per_day=int(vq.get("credits_per_day", 300)),
         )
     return out
 

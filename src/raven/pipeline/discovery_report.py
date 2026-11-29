@@ -53,11 +53,37 @@ def render_discovery_report(result: DiscoveryResult, cfg: AppConfig, costs: list
 
     status = Counter(c.status for c in result.candidates)
     out.append("## Funil\n\n| Etapa | Vídeos |\n|---|---|\n")
+    if result.shorts_skipped:
+        out.append(
+            f"| Descartados por duração (< {cfg.discovery.min_duration_seconds // 60} min, ex.: Shorts) | {result.shorts_skipped} |\n"
+        )
     out.append(f"| Coletados (sem repetição por idioma) | {len(result.candidates)} |\n")
     out.append(f"| Não classificados (política da fonte ou falha) | {status.get('nao_classificado', 0)} |\n")
     out.append(f"| Excluídos por categoria | {status.get('excluido', 0)} |\n")
     out.append(f"| Mantidos | {status.get('mantido', 0)} |\n")
     out.append(f"| **Assuntos** (agrupados) | **{len(result.subjects)}** |\n\n")
+    if result.categories_without_chart:
+        out.append(
+            "**Categorias sem lista em alta no YouTube** (não é erro; o YouTube não mantém lista para elas): "
+            + ", ".join(result.categories_without_chart)
+            + ".\n\n"
+        )
+    for source, bal in result.vendor_balances.items():
+        before, after = bal.get("antes"), bal.get("depois")
+        estimated = sum(
+            float(row["units"])
+            for row in costs
+            if row["source_id"] == source and row.get("unit") == "credits"
+        )
+        if before is not None and after is not None:
+            out.append(
+                f"**Créditos do {source}:** saldo antes {before:g}, depois {after:g} → consumo real "
+                f"**{before - after:g}** (estimado pelo custo documentado: {estimated:g}).\n\n"
+            )
+        else:
+            out.append(
+                f"**Créditos do {source}:** saldo não disponível (antes: {before}, depois: {after}).\n\n"
+            )
 
     if result.excluded_counts:
         labels = {x.id: x.label for x in cfg.discovery.excluded_categories}

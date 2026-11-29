@@ -93,6 +93,7 @@ class DiscoveryConfig(BaseModel):
     excluded_categories: list[ExcludedCategory] = Field(default_factory=list)
     feeds: dict[str, int] = Field(default_factory=lambda: {"outliers": 30, "trending": 30, "popular": 30})
     youtube_skip_categories: list[str] = Field(default_factory=lambda: ["10", "20"])
+    min_duration_seconds: int = 180
     max_candidates_per_language: int = 200
     classification_batch: int = 30
     cluster_similarity: float = 0.75

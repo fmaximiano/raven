@@ -18,6 +18,7 @@ Regras:
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -96,6 +97,11 @@ class DiscoveryResult(BaseModel):
     subjects: list[DiscoveredSubject] = Field(default_factory=list)
     niche_map: dict[str, dict[str, int]] = Field(default_factory=dict)  # nicho -> idioma -> vídeos
     excluded_counts: dict[str, int] = Field(default_factory=dict)
+    shorts_skipped: int = 0
+    categories_without_chart: list[str] = Field(default_factory=list)
+    vendor_balances: dict[str, dict[str, float | None]] = Field(
+        default_factory=dict
+    )  # saldo real antes/depois
     feed_counts: dict[str, int] = Field(default_factory=dict)
     issues: list[Issue] = Field(default_factory=list)
     model_calls: list[ModelCall] = Field(default_factory=list)
@@ -111,6 +117,25 @@ def _breakout(v: VideoRef) -> float | None:
     ):
         if isinstance(value, int | float):
             return float(value)
+    return None
+
+
+_ISO_DURATION = re.compile(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+
+
+def duration_seconds(value: object) -> int | None:
+    """'PT12M3S' (YouTube) ou '12:03' / '1:04:56' (vidIQ) -> segundos; None se desconhecido."""
+    if not isinstance(value, str) or not value:
+        return None
+    m = _ISO_DURATION.match(value)
+    if m and any(m.groups()):
+        d, h, mi, s = (int(x) if x else 0 for x in m.groups())
+        return ((d * 24 + h) * 60 + mi) * 60 + s
+    if re.fullmatch(r"\d{1,2}(?::\d{2}){1,2}", value):
+        total = 0
+        for part in value.split(":"):
+            total = total * 60 + int(part)
+        return total
     return None
 
 
@@ -163,7 +188,9 @@ class Discoverer:
         result = DiscoveryResult(run_id=run_id, request=req)
         descriptions: dict[str, str] = {}
         try:
+            await self._balances(req, result, "antes")
             await self._collect(req, result, ev, descriptions)
+            await self._balances(req, result, "depois")
             await self._classify(result, descriptions)
             self._exclude(result)
             await self._group(req, result)
@@ -172,6 +199,20 @@ class Discoverer:
             result.simulated = self.llm.simulated or any(e.provenance.simulated for e in ev.all())
             self._persist(result, ev)
         return result
+
+    async def _balances(self, req: DiscoveryRequest, result: DiscoveryResult, moment: str) -> None:
+        """Saldo real das fontes que o informam sem custo (vidIQ), para medir o consumo verdadeiro."""
+        for source in sorted({s for s, _ in req.feeds}):
+            conn = self.connectors.get(source)
+            reader = getattr(conn, "real_balance", None)
+            if reader is None:
+                continue
+            try:
+                value = await reader(max_age_s=0)
+            except RECOVERABLE as exc:
+                result.issues.append(Issue(stage="saldo", source=source, error=str(exc)))
+                value = None
+            result.vendor_balances.setdefault(source, {})[moment] = value
 
     # ---- 1. coleta ---------------------------------------------------------------------------
 
@@ -228,6 +269,14 @@ class Discoverer:
                             )
                             continue
                         result.feed_counts[tag] = len(res.videos)
+                        if (
+                            cid
+                            and not res.videos
+                            and res.raw_excerpt
+                            and res.raw_excerpt.startswith("sem lista")
+                        ):
+                            result.categories_without_chart.append(f"{market}: {ctitle}")
+                            continue
                         if not res.videos and res.raw_excerpt and not cid:
                             result.issues.append(
                                 Issue(
@@ -237,8 +286,17 @@ class Discoverer:
                                     error=f"feed vazio: {res.raw_excerpt[:300]}",
                                 )
                             )
-                        self._absorb(res.videos, tag, language, market, by_lang[language], ev, descriptions)
+                        kept = [v for v in res.videos if not self._too_short(v)]
+                        result.shorts_skipped += len(res.videos) - len(kept)
+                        self._absorb(kept, tag, language, market, by_lang[language], ev, descriptions)
         result.candidates = [c for bucket in by_lang.values() for c in bucket.values()]
+
+    def _too_short(self, v: VideoRef) -> bool:
+        limit = self.cfg.discovery.min_duration_seconds
+        if not limit:
+            return False
+        seconds = duration_seconds(v.vendor_metrics.get("duration"))
+        return seconds is not None and seconds < limit
 
     def _absorb(
         self,

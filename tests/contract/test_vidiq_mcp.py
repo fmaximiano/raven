@@ -301,3 +301,27 @@ async def test_discovery_feed_rejects_unsupported_language(mcp_url, ledger):
     with pytest.raises(CapabilityNotSupported, match="sv"):
         await conn.discovery_feed("outliers", language="sv", region=None, limit=10)
     assert not CALLS  # nenhum crédito gasto
+
+
+async def test_real_balance_blocks_before_spending(mcp_url, ledger):
+    """O servidor de teste informa saldo 10: duas buscas (5 cada) passam, a terceira é barrada."""
+    from raven.connectors.base import QuotaExceeded
+
+    conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url, tool_map=_configured_tool_map())
+    assert await conn.real_balance() == 10
+    await conn.search_outliers(VideoSearchRequest(query="a", language="en"))
+    await conn.search_outliers(VideoSearchRequest(query="b", language="en"))
+    with pytest.raises(QuotaExceeded, match="saldo insuficiente"):
+        await conn.search_outliers(VideoSearchRequest(query="c", language="en"))
+    assert len([c for c in CALLS if c[0] == "vidiq_outliers"]) == 2  # a terceira não chegou ao vidIQ
+
+
+async def test_daily_budget_cap_message(mcp_url, ledger):
+    from raven.connectors.base import QuotaExceeded
+
+    conn = VidIQConnector(
+        GOOD_KEY, ledger, mcp_url=mcp_url, tool_map=_configured_tool_map(), credits_per_day=4
+    )
+    with pytest.raises(QuotaExceeded, match="orçamento diário do RAVEN"):
+        await conn.search_outliers(VideoSearchRequest(query="a", language="en"))
+    assert not CALLS
