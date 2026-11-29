@@ -16,6 +16,7 @@ uma resposta ilegível vira erro explícito (BadResponse), nunca "zero resultado
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -211,13 +212,38 @@ class VidIQConnector(Connector):
             tools = await self.list_tools()
         except ConnectorError as exc:
             return HealthReport(source_id=SOURCE_ID, configured=True, authenticated=False, detail=str(exc))
+        observed: dict[str, Any] = {"tools": len(tools)}
+        if any(t["name"] == "vidiq_balance" for t in tools):
+            observed.update(await self.balance())
         return HealthReport(
             source_id=SOURCE_ID,
             configured=True,
             authenticated=True,
-            detail="tools/list respondeu (sem custo)",
-            observed={"tools": [t["name"] for t in tools]},
+            detail="tools/list e saldo responderam (sem custo)",
+            observed=observed,
         )
+
+    async def balance(self) -> dict[str, Any]:
+        """Saldo de créditos via vidiq_balance (0 créditos). Falha aqui não invalida o teste."""
+        try:
+            res = await self._session_call("call_tool", "vidiq_balance", {})
+        except ConnectorError as exc:
+            return {"saldo": f"indisponível ({str(exc)[:120]})"}
+        data = _field(res, "structured_content", "structuredContent")
+        if not isinstance(data, dict):
+            try:
+                data = json.loads(_content_text(res))
+            except ValueError:
+                return {"saldo": "formato não reconhecido"}
+        keys = (
+            "totalCredits",
+            "renewableCredits",
+            "maxRenewableCredits",
+            "renewableResetsAt",
+            "addOnCredits",
+            "type",
+        )
+        return {k: data[k] for k in keys if isinstance(data, dict) and k in data}
 
     def _build_args(self, spec: dict[str, Any], req: VideoSearchRequest) -> tuple[dict[str, Any], list[str]]:
         """Preenche os argumentos da ferramenta a partir do pedido; devolve (args, filtros ignorados)."""
@@ -344,6 +370,90 @@ def _content_text(res: Any) -> str:
     return "".join(getattr(c, "text", "") or "" for c in (getattr(res, "content", None) or []))
 
 
+# ---- respostas em Markdown (formato real de vidiq_outliers, observado em 29/11/2026) ----------
+#
+# Found 20 breakout long-form videos for "...".
+# ### 1. Título
+# - **Channel:** Nome · 503 subscribers · US · channelId `UC...`
+# - **Performance:** 2.4K views · 2.5x breakout · 0.9 views/hour · 0.9% engagement
+# - **Details:** published 2026-07-15 (4 months ago) · 12:29 · AI-labeled
+# - **Video:** videoId `UKFpEuHac9Y` · thumbnail https://...
+
+_BLOCK = re.compile(r"^#{2,4}\s*\d+\.\s*(?P<title>.+?)\s*$", re.M)
+_FIELD = re.compile(r"^\s*[-*]\s*\*\*(?P<key>[^*:]+):?\*\*:?\s*(?P<value>.*)$", re.M)
+_VIDEO_ID = re.compile(r"videoId\s*`?(?P<id>[A-Za-z0-9_-]{11})`?")
+_CHANNEL_ID = re.compile(r"channelId\s*`?(?P<id>UC[A-Za-z0-9_-]{22})`?")
+_DECLARED = re.compile(r"Found\s+(?P<n>\d+)\b", re.I)
+_NUM = r"(?P<num>[\d.,]+)\s*(?P<suf>[KMB])?"
+
+
+def _compact_number(num: str, suffix: str | None) -> float | None:
+    try:
+        value = float(num.replace(",", ""))
+    except ValueError:
+        return None
+    return value * {"K": 1e3, "M": 1e6, "B": 1e9}.get((suffix or "").upper(), 1)
+
+
+def _metric(text: str, pattern: str) -> float | None:
+    m = re.search(_NUM + pattern, text, re.I)
+    return _compact_number(m.group("num"), m.group("suf")) if m else None
+
+
+def parse_markdown_videos(text: str) -> list[dict[str, Any]]:
+    """Converte a lista em Markdown do vidIQ em registros; blocos incompletos são ignorados."""
+    starts = list(_BLOCK.finditer(text))
+    out: list[dict[str, Any]] = []
+    for i, m in enumerate(starts):
+        block = text[m.end() : starts[i + 1].start() if i + 1 < len(starts) else len(text)]
+        vid = _VIDEO_ID.search(block)
+        if not vid:
+            continue  # bloco truncado ou sem id: não inventa
+        fields = {f.group("key").strip().lower(): f.group("value") for f in _FIELD.finditer(block)}
+        rec: dict[str, Any] = {"videoId": vid.group("id"), "title": m.group("title")}
+        channel = fields.get("channel", "")
+        if channel:
+            parts = [p.strip() for p in channel.split("·")]
+            rec["channelTitle"] = parts[0] or None
+            rec["subscriberCount"] = _metric(channel, r"\s*subscribers")
+            country = next((p for p in parts[1:] if re.fullmatch(r"[A-Z]{2}", p)), None)
+            rec["channelCountry"] = country
+            cid = _CHANNEL_ID.search(channel)
+            rec["channelId"] = cid.group("id") if cid else None
+        perf = fields.get("performance", "")
+        if perf:
+            rec["viewCount"] = _metric(perf, r"\s*views\b(?!/)")
+            rec["breakoutScore"] = _metric(perf, r"x\s*breakout")
+            rec["vph"] = _metric(perf, r"\s*views/hour")
+            eng = _metric(perf, r"%\s*engagement")
+            rec["engagementRate"] = eng / 100 if eng is not None else None
+        details = fields.get("details", "")
+        if details:
+            d = re.search(r"published\s+(\d{4}-\d{2}-\d{2})", details)
+            rec["publishedAt"] = f"{d.group(1)}T00:00:00Z" if d else None
+            dur = re.search(r"·\s*(\d{1,2}(?::\d{2}){1,2})", details)
+            rec["duration"] = dur.group(1) if dur else None
+            rec["aiLabeled"] = "AI-labeled" in details
+        out.append({k: v for k, v in rec.items() if v is not None})
+    return out
+
+
+def declared_count(text: str) -> int | None:
+    m = _DECLARED.search(text)
+    return int(m.group("n")) if m else None
+
+
+def _strings(obj: Any) -> Iterator[str]:
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _strings(v)
+
+
 def raw_excerpt(res: Any, limit: int = 4000) -> str:
     """Trecho da resposta bruta (estruturada + texto) para diagnóstico de formato."""
     parts: dict[str, Any] = {}
@@ -399,15 +509,25 @@ def videos_from_response(res: Any) -> list[dict[str, Any]]:
             candidates.append(_expand_json_strings(json.loads(text)))
         except ValueError:
             text_error = f"resposta não é JSON (início: {text[:200]!r})"
-    if not candidates:
-        raise BadResponse(SOURCE_ID, text_error or "resposta sem conteúdo")
+    if not candidates and not text:
+        raise BadResponse(SOURCE_ID, "resposta sem conteúdo")
     for payload in candidates:
         found = extract_videos(payload)
         if found:
             return found
-    if any(_has_records(p) for p in candidates):
+    # Markdown dentro de strings (formato real de vidiq_outliers: {"answer": "### 1. ..."}).
+    texts = [t for p in candidates for t in _strings(p)] + ([text] if text_error else [])
+    for t in texts:
+        records = parse_markdown_videos(t)
+        if records:
+            return extract_videos(records)
+    declared = max((declared_count(t) or 0 for t in texts), default=0)
+    mentions_videos = any("videoid" in t.lower() for t in texts)
+    if declared > 0 or mentions_videos or any(_has_records(p) for p in candidates):
         raise BadResponse(SOURCE_ID, f"formato de resposta não reconhecido: {raw_excerpt(res, 600)}")
-    return []  # vazio de verdade: nenhuma lista de registros na resposta
+    if text_error and not structured:
+        raise BadResponse(SOURCE_ID, text_error)
+    return []  # vazio de verdade
 
 
 def _parse_dt(value: Any) -> datetime | None:
@@ -420,7 +540,7 @@ def _parse_dt(value: Any) -> datetime | None:
 
 
 def _to_video(d: dict[str, Any], tool: str, data_class: str) -> VideoRef:
-    metric_keys = ("outlierScore", "breakoutScore", "score", "vph", "engagementRate")
+    metric_keys = ("outlierScore", "breakoutScore", "score", "vph", "engagementRate", "aiLabeled", "duration")
     return VideoRef(
         platform_id=d["_video_id"],
         title=d["_title"],

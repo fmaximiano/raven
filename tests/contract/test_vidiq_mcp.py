@@ -27,6 +27,7 @@ from raven.connectors.vidiq import VidIQConnector
 from raven.settings import PROJECT_ROOT
 
 GOOD_KEY = "chave-valida"
+FIXTURES = Path(__file__).parent.parent / "fixtures"
 CALLS: list[tuple[str, dict]] = []
 
 
@@ -38,6 +39,10 @@ def _server_app():  # type: ignore[no-untyped-def]
     def vidiq_outliers(keyword: str = "", language: str | None = None, limit: int = 20) -> str:
         """Find viral, breakout, and overperforming YouTube videos."""
         CALLS.append(("vidiq_outliers", {"keyword": keyword, "language": language, "limit": limit}))
+        if keyword.startswith("md:"):  # formato real observado em 29/11/2026
+            return json.dumps(
+                {"answer": (FIXTURES / "vidiq_outliers_markdown.txt").read_text(encoding="utf-8")}
+            )
         videos = [
             {
                 "videoId": "abcdefghijk",
@@ -77,6 +82,18 @@ def _server_app():  # type: ignore[no-untyped-def]
                     "outlierScore": 1.2,
                 },
             ]
+        }
+
+    @mcp.tool()
+    def vidiq_balance() -> dict:
+        """Check the user's current vidIQ credits balance."""
+        return {
+            "type": "limited",
+            "totalCredits": 10,
+            "renewableCredits": 10,
+            "maxRenewableCredits": 150,
+            "renewableResetsAt": "2026-12-15T00:00:00Z",
+            "addOnCredits": 0,
         }
 
     @mcp.tool(structured_output=False)
@@ -129,7 +146,10 @@ async def test_check_lists_tools_with_v2_fields(mcp_url, ledger):
     conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url)
     report = await conn.check(live=True)
     assert report.authenticated is True, report.detail
-    assert set(report.observed["tools"]) == {"vidiq_outliers", "vidiq_youtube_search", "vidiq_texto"}
+    assert report.observed["tools"] == 4
+    assert report.observed["totalCredits"] == 10 and report.observed["renewableResetsAt"].startswith(
+        "2026-12-15"
+    )
     tools = {t["name"]: t for t in await conn.list_tools()}
     assert tools["vidiq_outliers"]["input_schema"]["properties"]["keyword"]["type"] == "string"
 
@@ -184,3 +204,13 @@ async def test_non_json_response_is_an_error_not_zero_results(mcp_url, ledger):
     )
     with pytest.raises(BadResponse, match="não é JSON"):
         await conn.search_outliers(VideoSearchRequest(query="x"))
+
+
+async def test_outliers_real_markdown_answer_format(mcp_url, ledger):
+    conn = VidIQConnector(GOOD_KEY, ledger, mcp_url=mcp_url, tool_map=_configured_tool_map())
+    res = await conn.search_outliers(VideoSearchRequest(query="md:ponte", language="pt", max_results=20))
+    assert [v.platform_id for v in res.videos] == ["AAAAAAAAAA1", "BBBBBBBBB-2", "CCCCCCCCC_3"]
+    v = res.videos[1]
+    assert v.vendor_metrics["breakoutScore"] == 317 and v.vendor_metrics["aiLabeled"] is True
+    assert v.statistics["view_count"] == 411_400 and v.channel_id == "UCbbbbbbbbbbbbbbbbbbbbbb"
+    assert res.raw_excerpt is None  # houve resultados: sem trecho de diagnóstico

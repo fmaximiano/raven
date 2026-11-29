@@ -4,7 +4,7 @@
 
 ## 1. Resumo
 
-O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 86 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
+O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 92 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
 
 A verificação documental trouxe três achados que **mudam o plano**:
 
@@ -35,7 +35,7 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | Imagem Docker para o Railway | Construída e executada localmente (volume, permissões, health check, fluxo completo) | `Dockerfile`, `docs/deploy-railway.md` |
 | Docker Compose, PostgreSQL | Adiados para a Fase 1 | — |
 
-Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **86 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
+Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **92 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
 
 ## 2.1 Testes autenticados (Etapa A, 29/11/2026)
 
@@ -60,7 +60,19 @@ Teste de autenticação real pela interface no Railway:
   - ja: 92%.
 
   O `relevanceLanguage` é só preferência, e em português isso pesa: um terço dos "equivalentes" brasileiros não está em português. Poucos vídeos se repetem entre idiomas (0 a 10 por assunto, de 64 a 80 únicos), sinal de que as consultas nativas encontram ofertas distintas por mercado.
-- **vidIQ:** 20/20 chamadas sem erro e **0 resultados reconhecidos**, com 100 créditos gastos. O padrão (inclusive em inglês) indica formato de resposta não reconhecido, não ausência de vídeos. O leitor foi corrigido para nunca mais converter formato desconhecido em "zero", e uma chamada de diagnóstico (5 créditos) vai mostrar a resposta bruta.
+- **vidIQ:** 20/20 chamadas sem erro e **0 resultados reconhecidos**, com 100 créditos gastos. Causa confirmada no benchmark seguinte: a resposta vem em Markdown dentro de `{"answer": ...}`. O leitor agora interpreta esse formato e nunca converte "não entendi" em "zero".
+
+### Segundo benchmark real (`bench-20261129T215017Z-2ea50b`)
+
+2 assuntos × 4 idiomas, 40 créditos do vidIQ. Os trechos brutos guardados pelo benchmark permitiram ler ~9 dos ~20 resultados de cada chamada do vidIQ:
+
+| | vidIQ (`vidiq_outliers`) | YouTube (`search.list`) |
+|---|---|---|
+| Títulos que citam o assunto exato (heurística por palavra-chave) | 2 de 73 | 126 de 160 |
+| Período de publicação | jun–nov/2026 | sem restrição |
+| Breakout mediano por chamada | 2,4x a 17x | — |
+
+**Conclusão provisória:** o vidIQ não serve para encontrar equivalentes e concorrentes (etapa C do pipeline), mas é candidato à **descoberta** (etapa A): vídeos vizinhos ao tema com desempenho excepcional e recente. O protocolo de benchmark, que mede "encontrar o mesmo assunto", não avalia essa função; ver seção 8.
 - **DataForSEO:** a credencial passou a ser aceita, mas a API exige **verificação da conta** (403, código 40104). Nenhum custo.
 - **OutlierKit:** sem credencial; bloqueado sem custo.
 
@@ -131,6 +143,12 @@ uv run raven costs
 ```
 
 ## 8. Próxima entrega recomendada
+
+**Ajuste de método proposto (depende de decisão do operador):** separar o benchmark em dois protocolos, porque as fontes cumprem papéis diferentes:
+
+1. **Equivalentes e concorrência** (YouTube, SERP do DataForSEO, `vidiq_youtube_search`): rótulo atual, 2 = mesmo assunto.
+2. **Descoberta de pautas** (`vidiq_outliers`, OutlierKit): rótulo de utilidade editorial (2 = pauta aproveitável no nicho; 1 = vizinha, só inspira; 0 = fora do nicho), sem exigir o assunto exato.
+
 
 **Incremento 2 da Fase 0, logo após a Etapa A:**
 

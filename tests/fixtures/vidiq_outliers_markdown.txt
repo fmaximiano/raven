@@ -1,0 +1,23 @@
+Found 4 breakout long-form videos for "ponte suspensa".
+
+### 1. Como uma ponte suspensa sobreviveu a um terremoto
+- **Channel:** Canal Fictício A · 503 subscribers · US · channelId `UCaaaaaaaaaaaaaaaaaaaaaa`
+- **Performance:** 2.4K views · 2.5x breakout · 0.9 views/hour · 0.9% engagement
+- **Details:** published 2026-07-15 (4 months ago) · 12:29
+- **Video:** videoId `AAAAAAAAAA1` · thumbnail https://i.ytimg.com/vi/AAAAAAAAAA1/maxresdefault.jpg
+
+### 2. 架空の吊り橋の建設【テスト】#bridge
+- **Channel:** 架空チャンネル · 1.3M subscribers · channelId `UCbbbbbbbbbbbbbbbbbbbbbb`
+- **Performance:** 411.4K views · 317x breakout · 27.3 views/hour · 1.0% engagement
+- **Details:** published 2026-09-20 (2 months ago) · 1:04:56 · AI-labeled
+- **Video:** videoId `BBBBBBBBB-2` · thumbnail https://i.ytimg.com/vi/BBBBBBBBB-2/maxresdefault.jpg
+
+### 3. Vídeo · com · separadores no título
+- **Channel:** Canal C · 65 subscribers · LT · channelId `UCcccccccccccccccccccccc`
+- **Performance:** 32.3K views · 15x breakout · 0 views/hour · 1.2% engagement
+- **Details:** published 2026-08-20 (3 months ago) · 1:28
+- **Video:** videoId `CCCCCCCCC_3` · thumbnail https://i.ytimg.com/vi/CCCCCCCCC_3/maxresdefault.jpg
+
+### 4. Bloco truncado no meio
+- **Channel:** Canal D · 10K subscribers · US · channelId `UCdddddddddddddddddddddd`
+- **Pe
