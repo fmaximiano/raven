@@ -81,3 +81,21 @@ Regras:
 - Registre lacunas de informação explicitamente.
 - Sugira abordagens ORIGINAIS: não reproduza roteiro, título ou estrutura de vídeos existentes.""",
 )
+
+DISCOVERY_CLASSIFY = Prompt(
+    "discovery_classify",
+    "2026-11-29.1",
+    """Tarefa: classificar vídeos que estão em alta, para descobrir assuntos que um estúdio de vídeos
+ORIGINAIS poderia explorar em outros idiomas. Para cada candidate_id recebido:
+- excluded_category: o id da categoria excluída em que o vídeo se encaixa claramente, ou "nenhuma".
+  Use apenas ids da lista recebida. Na dúvida, "nenhuma".
+- topic_pt / topic_en: o ASSUNTO central (o conceito), não o título nem as marcas do criador.
+  Ex.: título "I Survived 7 Days in Hashima!!" → assunto "Ilha de Hashima e sua história".
+- niche: nicho amplo e estável (1–4 palavras, pt-BR). Reutilize um dos nichos já conhecidos quando
+  couber, para que o mesmo nicho tenha sempre o mesmo nome.
+- kids_content: se o vídeo é feito para crianças. Apenas sinalize; não é motivo de exclusão.
+- depends_on_third_party_material: se o vídeo só existe reutilizando material alheio (clipes, cortes).
+- original_version_feasible: se dá para produzir uma versão original (roteiro, narração, imagens
+  licenciadas ou geradas) sobre o mesmo assunto.
+Julgue só pelo título, canal e descrição fornecidos. Responda para todos os candidate_id.""",
+)

@@ -48,7 +48,7 @@ from raven.web.jobs import Busy, JobManager
 
 log = logging.getLogger(__name__)
 
-RUN_ID = re.compile(r"^(inv|bench)-\d{8}T\d{6}Z-[0-9a-f]{6}$")
+RUN_ID = re.compile(r"^(inv|bench|disc)-\d{8}T\d{6}Z-[0-9a-f]{6}$")
 DOWNLOADS = {
     "dossier.md": "text/markdown",
     "dossier.json": "application/json",
@@ -58,6 +58,8 @@ DOWNLOADS = {
     "costs.json": "application/json",
     "manifest.json": "application/json",
     "report.md": "text/markdown",
+    "subjects.json": "application/json",
+    "candidates.jsonl": "application/x-ndjson",
     "results.jsonl": "application/x-ndjson",
     "trends.jsonl": "application/x-ndjson",
     "labels.csv": "text/csv",
@@ -158,7 +160,12 @@ def create_app(secrets_override: Secrets | None = None) -> FastAPI:
                 continue
             m = json.loads(mf.read_text(encoding="utf-8"))
             req = m.get("request") or {}
-            subject = (req.get("subject") or {}).get("label") or f"{len(m.get('subjects', []))} assuntos"
+            if m.get("kind") == "discovery":
+                subject = (
+                    f"{m.get('subjects', 0)} assuntos descobertos ({', '.join(req.get('languages', []))})"
+                )
+            else:
+                subject = (req.get("subject") or {}).get("label") or f"{len(m.get('subjects', []))} assuntos"
             out.append(
                 {
                     "id": d.name,
@@ -199,6 +206,8 @@ def create_app(secrets_override: Secrets | None = None) -> FastAPI:
         return render(
             request,
             "new.html",
+            discovery_languages=ctx.cfg.discovery.languages,
+            excluded=ctx.cfg.discovery.excluded_categories,
             subjects=subjects,
             markets=ctx.cfg.markets,
             languages=ctx.cfg.languages,
@@ -250,6 +259,34 @@ def create_app(secrets_override: Secrets | None = None) -> FastAPI:
             raise HTTPException(409, str(exc)) from exc
         return RedirectResponse("/", status_code=303)
 
+    @app.post("/tarefas/descoberta", dependencies=[Csrf])
+    async def start_discovery(
+        _: Auth,
+        languages: Annotated[list[str] | None, Form()] = None,
+        feeds: Annotated[list[str] | None, Form()] = None,
+        simulate: Annotated[bool, Form()] = False,
+    ) -> RedirectResponse:
+        from raven.services import DiscoveryParams, run_discovery
+
+        params = DiscoveryParams(
+            languages=tuple(languages or ()), feeds=tuple(feeds or ()), simulate=simulate
+        )
+        if not params.languages or not params.feeds:
+            raise HTTPException(400, "Escolha idiomas e feeds.")
+        try:
+            ctx.llm(simulate)
+        except MissingCredential as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        async def work() -> str:
+            return await run_discovery(ctx, params)
+
+        try:
+            jobs.start("descoberta", {k: v for k, v in params.__dict__.items() if v}, work)
+        except Busy as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return RedirectResponse("/", status_code=303)
+
     @app.post("/tarefas/benchmark", dependencies=[Csrf])
     async def start_benchmark(
         _: Auth,
@@ -284,14 +321,29 @@ def create_app(secrets_override: Secrets | None = None) -> FastAPI:
     def show_run(request: Request, run_id: str, _: Auth) -> HTMLResponse:
         d = run_dir(run_id)
         manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
-        doc = d / ("report.md" if manifest.get("kind") == "benchmark" else "dossier.md")
+        doc = d / ("dossier.md" if manifest.get("kind") == "investigation" else "report.md")
         html = (
             MD.render(doc.read_text(encoding="utf-8"))
             if doc.exists()
             else "<p>Documento ainda não gerado.</p>"
         )
         files = [n for n in DOWNLOADS if (d / n).exists()]
-        return render(request, "run.html", run_id=run_id, manifest=manifest, body=html, files=files)
+        discovered: list[dict[str, Any]] = []
+        if manifest.get("kind") == "discovery" and (d / "subjects.json").exists():
+            from raven.pipeline.discovery import subject_investigation_targets
+
+            for s in json.loads((d / "subjects.json").read_text(encoding="utf-8")):
+                s["targets"] = subject_investigation_targets(s, ctx.cfg)
+                discovered.append(s)
+        return render(
+            request,
+            "run.html",
+            run_id=run_id,
+            manifest=manifest,
+            body=html,
+            files=files,
+            discovered=discovered,
+        )
 
     @app.get("/execucoes/{run_id}/arquivos/{name}")
     def download(run_id: str, name: str, _: Auth) -> FileResponse:

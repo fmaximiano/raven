@@ -11,6 +11,8 @@ import re
 from pydantic import BaseModel
 
 from raven.llm.schemas import (
+    ClassificationBatch,
+    ClassifiedVideo,
     CompetitionAssessment,
     CriterionJudgement,
     DossierDraft,
@@ -99,6 +101,37 @@ def heuristic_handler(task: str, user_input: str, model: type[BaseModel]) -> Bas
             estimated_research_complexity="media",
             topic_lifespan="perene",
         )
+    if model is ClassificationBatch:
+        items = []
+        for cid, title in re.findall(r'"candidate_id":\s*"([^"]+)",\s*"title":\s*"([^"]*)"', user_input):
+            theme = re.sub(r"^\[SIMULADO\]\s*", "", title).split(" (")[0]
+            low = theme.lower()
+            category = (
+                "music"
+                if "musical" in low
+                else "gaming"
+                if "gameplay" in low
+                else "celebrity_gossip"
+                if "fofoca" in low
+                else "nenhuma"
+            )
+            items.append(
+                ClassifiedVideo(
+                    candidate_id=cid,
+                    excluded_category=category,
+                    topic_pt=theme,
+                    topic_en=theme,
+                    niche="história"
+                    if any(k in low for k in ("império", "naufrágio", "cidade perdida"))
+                    else "engenharia e ciência",
+                    format="documentario",
+                    kids_content="infantil" in low,
+                    depends_on_third_party_material=False,
+                    original_version_feasible=True,
+                    lifespan="perene",
+                )
+            )
+        return ClassificationBatch(items=items)
     if model is DossierDraft:
         ids = re.findall(r'"evidence_id":\s*"([^"]+)"', user_input)
         return DossierDraft(

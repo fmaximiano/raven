@@ -21,6 +21,7 @@ from raven.connectors.base import (
     BadResponse,
     CallCost,
     Capability,
+    CapabilityNotSupported,
     Connector,
     ConnectorError,
     ConnectorInfo,
@@ -86,7 +87,8 @@ class YouTubeDataConnector(Connector):
         connector_version="0.1.0",
         api_version="v3",
         status=ConnectorStatus.REAL,
-        capabilities=[Capability.VIDEO_SEARCH, Capability.VIDEO_DETAILS],
+        capabilities=[Capability.VIDEO_SEARCH, Capability.VIDEO_DETAILS, Capability.DISCOVERY_FEED],
+        feed_kinds=["popular"],  # videos.list chart=mostPopular (lista oficial do YouTube por país)
         supports_language_filter=True,  # relevanceLanguage (preferência, não filtro estrito)
         supports_region_filter=True,  # regionCode (vídeos visíveis no país, não público local)
         data_classes=["metadata", "statistics"],
@@ -223,6 +225,47 @@ class YouTubeDataConnector(Connector):
             latency_ms=(time.perf_counter() - t0) * 1000,
             applied_filters={k: params[k] for k in ("relevanceLanguage", "regionCode") if k in params},
             request_ref=data.get("etag"),
+        )
+
+    async def discovery_feed(
+        self, kind: str, *, language: str | None, region: str | None, limit: int
+    ) -> VideoSearchResult:
+        """Lista oficial de vídeos em alta por país (1 unidade). Exibida e classificada; nenhuma
+        métrica derivada é calculada a partir dela (política III.E.4.h)."""
+        if kind != "popular":
+            raise CapabilityNotSupported(SOURCE_ID, f"feed desconhecido: {kind}")
+        if not region:
+            raise CapabilityNotSupported(SOURCE_ID, "mostPopular exige regionCode")
+        t0 = time.perf_counter()
+        data = await self._get(
+            "videos.list",
+            "/videos",
+            {
+                "part": "snippet,statistics,contentDetails",
+                "chart": "mostPopular",
+                "regionCode": region.upper(),
+                "maxResults": max(1, min(limit, 50)),
+            },
+        )
+        videos = [
+            self._from_snippet(
+                item["id"],
+                item.get("snippet", {}),
+                item.get("statistics", {}),
+                item.get("contentDetails", {}),
+            )
+            for item in data.get("items", [])
+        ]
+        req = VideoSearchRequest(query="", language=language, region=region, max_results=limit)
+        return VideoSearchResult(
+            request=req,
+            videos=videos,
+            cost=CallCost(units=1, unit="quota_units", usd=0.0),
+            latency_ms=(time.perf_counter() - t0) * 1000,
+            applied_filters={"chart": "mostPopular", "regionCode": region.upper()},
+            ignored_filters=["language"] if language else [],
+            request_ref=data.get("etag"),
+            raw_excerpt=None if videos else str(data)[:2000],
         )
 
     async def video_details(self, video_ids: list[str]) -> list[VideoRef]:

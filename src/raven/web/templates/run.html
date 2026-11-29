@@ -3,7 +3,7 @@
 {% block content %}
 <p><a href="/">← Execuções</a></p>
 <div class="card">
-  <p class="muted" style="margin:0">{{ run_id }} · {{ 'Benchmark' if manifest.kind == 'benchmark' else 'Investigação' }}
+  <p class="muted" style="margin:0">{{ run_id }} · {{ {'benchmark': 'Benchmark', 'discovery': 'Descoberta'}.get(manifest.kind, 'Investigação') }}
     {% if manifest.simulated %}<span class="tag sim">simulado</span>{% endif %}
     · expira em {{ (manifest.expires_at or '')[:10] }}</p>
   <p style="margin:8px 0 0">Arquivos:
@@ -18,6 +18,39 @@
   <input type="file" name="file" accept=".csv,text/csv" required>
   <button type="submit">Enviar rótulos</button>
 </form>
+{% endif %}
+
+{% if discovered %}
+<div class="card">
+  <strong>Assuntos descobertos</strong>
+  <p class="hint">"Investigar" abre a investigação completa do assunto nos mercados dos idiomas em que ele <em>não</em> apareceu (hipótese de lacuna). Custo estimado: ~US$ 0,26 de IA e ~10 buscas do YouTube por investigação.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Assunto</th><th>Nicho</th><th>Visto em</th><th>Investigar em</th><th>Vídeos</th><th></th></tr></thead>
+    <tbody>
+    {% for s in discovered %}
+      <tr>
+        <td>{{ s.label }}{% if s.kids_content %} <span class="tag">infantil</span>{% endif %}{% if s.third_party_dependent %} <span class="tag">material de terceiros</span>{% endif %}</td>
+        <td class="muted">{{ s.niche }}</td>
+        <td>{{ s.languages_seen | join(', ') }}</td>
+        <td>{{ s.targets | join(', ') }}</td>
+        <td>{{ s.video_ids | length }}</td>
+        <td>
+          <form method="post" action="/tarefas/investigacao" style="margin:0">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="label" value="{{ s.label }}">
+            <input type="hidden" name="description" value="{{ s.topic_en }}">
+            <input type="hidden" name="niche" value="{{ s.niche }}">
+            <input type="hidden" name="origin_language" value="{{ s.origin_language }}">
+            {% for t in s.targets %}<input type="hidden" name="targets" value="{{ t }}">{% endfor %}
+            {% if manifest.simulated %}<input type="hidden" name="simulate" value="true">{% endif %}
+            <button type="submit" class="secondary" {% if job or not s.targets %}disabled{% endif %}>Investigar</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
 {% endif %}
 
 <article class="card doc">{{ body | safe }}</article>

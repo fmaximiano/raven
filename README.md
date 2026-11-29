@@ -14,7 +14,7 @@ Especificação estratégica: [`docs/Content_Radar_Plano_v2.md`](docs/Content_Ra
 
 ## Interface web e deploy
 
-`uv run raven web` sobe a interface em `http://localhost:8000` (exige `RAVEN_WEB_PASSWORD`). Ela lista execuções, mostra dossiês e relatórios, dispara investigações e benchmarks, recebe a rotulagem do benchmark e exibe fontes e custos.
+`uv run raven web` sobe a interface em `http://localhost:8000` (exige `RAVEN_WEB_PASSWORD`). Ela lista execuções, mostra dossiês e relatórios, dispara descobertas, investigações e benchmarks, recebe a rotulagem do benchmark e exibe fontes e custos. Na página de uma descoberta, cada assunto tem um botão "Investigar" que abre a investigação nos mercados em que ele não apareceu.
 
 Deploy: imagem Docker portável (`Dockerfile`). Passo a passo para o Railway e para a migração a uma VPS em [`docs/deploy-railway.md`](docs/deploy-railway.md).
 
@@ -37,6 +37,10 @@ uv run raven sources tools vidiq          # catálogo MCP do vidIQ (sem custo de
 
 # Prova de ponta a ponta (sem custo, tudo simulado e marcado como tal)
 uv run raven investigate --subject-id h01-antikythera --simulate
+
+# Descoberta aberta: o que está em alta por idioma, sem nichos pré-definidos
+uv run raven discover --simulate
+uv run raven discover --languages en,es,pt,ja --feeds popular        # só o YouTube (sem créditos do vidIQ)
 
 # Investigação real (exige OpenAI + ao menos uma fonte de busca)
 uv run raven investigate --subject-id s07-tardigrades --targets BR,MX,DE,JP,FR

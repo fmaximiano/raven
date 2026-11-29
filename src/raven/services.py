@@ -121,6 +121,33 @@ async def run_investigation(ctx: Ctx, p: InvestigationParams) -> InvestigationRe
 
 
 @dataclass
+class DiscoveryParams:
+    languages: tuple[str, ...] = ("en", "es", "pt", "de", "ja", "fr")
+    feeds: tuple[str, ...] = ("outliers", "trending", "popular")  # tipos de feed
+    simulate: bool = False
+
+
+async def run_discovery(ctx: Ctx, p: DiscoveryParams) -> str:
+    from raven.pipeline.discovery import DEFAULT_FEEDS, SIMULATED_FEEDS, Discoverer, DiscoveryRequest
+
+    if not p.languages:
+        raise ValueError("escolha ao menos um idioma")
+    llm = ctx.llm(p.simulate)
+    conns = build_connectors(ctx.cfg, ctx.secrets, ctx.ledger, simulate=p.simulate)
+    base = SIMULATED_FEEDS if p.simulate else DEFAULT_FEEDS
+    feeds = [(src, kind) for src, kind in base if kind in p.feeds]
+    if not feeds:
+        raise ValueError("escolha ao menos um feed")
+    try:
+        res = await Discoverer(ctx.cfg, ctx.policies, conns, llm, ctx.store, ctx.ledger).run(
+            DiscoveryRequest(languages=list(p.languages), feeds=feeds, allow_simulated=p.simulate)
+        )
+    finally:
+        await close_all(conns)
+    return res.run_id
+
+
+@dataclass
 class BenchmarkParams:
     providers: tuple[str, ...] = ("youtube_data", "dataforseo", "outlierkit", "vidiq")
     languages: tuple[str, ...] = ("en", "es", "pt", "de", "ja", "fr")

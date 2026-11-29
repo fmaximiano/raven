@@ -330,3 +330,45 @@ def test_report_includes_raw_excerpt_for_empty_provider(tmp_path):
     (run / "results.jsonl").write_text(call.model_dump_json() + "\n", encoding="utf-8")
     report = render_report(run)
     assert "Respostas sem resultado" in report and "algo" in report
+
+
+def test_simulated_discovery_flow_and_investigate_button(client):
+    csrf = _csrf_token(client.app.state.ctx.secrets)  # type: ignore[attr-defined]
+    assert "Descoberta aberta" in client.get("/novo", auth=AUTH).text
+    r = client.post(
+        "/tarefas/descoberta",
+        auth=AUTH,
+        data={"csrf": csrf, "languages": ["en", "ja"], "feeds": ["outliers", "popular"], "simulate": "true"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    _wait_job(client)
+    run_id = _latest_run(client)
+    assert run_id.startswith("disc-")
+    page = client.get(f"/execucoes/{run_id}", auth=AUTH).text
+    assert "Assuntos descobertos" in page and "Investigar" in page and "DESCOBERTA SIMULADA" in page
+    assert "Descoberta" in client.get("/", auth=AUTH).text
+    # "Investigar" envia o assunto descoberto para a investigação completa (simulada)
+    r = client.post(
+        "/tarefas/investigacao",
+        auth=AUTH,
+        data={
+            "csrf": csrf,
+            "label": "queda do império romano",
+            "description": "fall of the roman empire",
+            "niche": "história",
+            "origin_language": "ja",
+            "targets": ["US"],
+            "simulate": "true",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    _wait_job(client)
+    assert _latest_run(client).startswith("inv-")
+
+
+def test_discovery_requires_languages_and_feeds(client):
+    csrf = _csrf_token(client.app.state.ctx.secrets)  # type: ignore[attr-defined]
+    r = client.post("/tarefas/descoberta", auth=AUTH, data={"csrf": csrf, "simulate": "true"})
+    assert r.status_code == 400

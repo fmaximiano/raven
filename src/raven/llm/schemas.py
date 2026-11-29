@@ -123,3 +123,29 @@ class DossierDraft(BaseModel):
     cultural_risks: list[str]
     final_opinion: str
     final_recommendation: Literal["investigar_mais", "aprovar_para_pauta", "arquivar"]
+
+
+# ---- descoberta aberta ---------------------------------------------------------------------
+
+VideoFormat = Literal[
+    "explicativo", "documentario", "lista", "narrativa", "tutorial", "entrevista", "vlog", "noticia", "outro"
+]
+
+
+class ClassifiedVideo(BaseModel):
+    candidate_id: str
+    excluded_category: str  # id de uma categoria excluída recebida, ou "nenhuma"
+    topic_pt: str  # assunto central em 3–10 palavras, sem marcas do criador
+    topic_en: str  # mesmo assunto em inglês (base para agrupamento multilíngue)
+    niche: str  # nicho amplo em 1–4 palavras (pt-BR), reutilizando nomes já vistos quando couber
+    format: VideoFormat
+    kids_content: bool  # feito para crianças (sinalização; não exclui)
+    depends_on_third_party_material: bool  # só faz sentido reutilizando conteúdo alheio
+    original_version_feasible: bool  # dá para fazer versão original narrada com imagens licenciadas
+    lifespan: Literal["perene", "sazonal", "noticioso", "incerto"]
+
+
+class ClassificationBatch(BaseModel):
+    SCHEMA_VERSION: ClassVar[str] = "1"
+
+    items: list[ClassifiedVideo]

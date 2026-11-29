@@ -56,7 +56,9 @@ Fontes: [MCP](https://vidiq.com/mcp/), [artigo de suporte](https://support.vidiq
 - ⚠️ No `vidiq_outliers`, `channelCountry` é o **país-sede do canal**, não o público. O RAVEN não o usa como filtro de mercado.
 - ✅ `vidiq_youtube_search` (5 créditos): busca geral com `regionCode`, `type`, datas e `limit` até 50, **sem filtro de idioma**. Saída documentada (`results[]` com `kind`, `id`, `title`, `viewCount`, `outlierScore`…).
 - ✅ `vidiq_keyword_research` (5 créditos): volume, concorrência e volume por país (`country`). É candidato a sinal de demanda alternativo ao Trends, ainda não integrado (saída sem schema).
-- ✅ `vidiq_balance`: saldo de créditos, sem custo.
+- ✅ `vidiq_balance`: saldo de créditos, sem custo. Exibido no teste de autenticação.
+- ✅ **Formato real de `vidiq_outliers`** (observado em 29/11/2026): conteúdo estruturado `{"answer": "<Markdown>"}`, com cabeçalho "Found N breakout long-form videos" e um bloco por vídeo (`### n. Título`, linhas Channel/Performance/Details/Video com `videoId`, *breakout* "2.5x", views/hora, engajamento, data, duração e rótulo de IA). O RAVEN lê esse formato e confere com o total declarado.
+- ⚠️ **Natureza dos resultados:** em 8 buscas (2 assuntos × 4 idiomas), só 2 de 73 títulos lidos citavam o assunto exato (YouTube: 126 de 160). Todos eram de jun–nov/2026. O `vidiq_outliers` devolve **vídeos vizinhos em alta**, não equivalentes. Serve à **descoberta** de pautas, não à busca de concorrência.
 
 ## OpenAI
 

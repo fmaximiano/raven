@@ -16,7 +16,8 @@ markets:
   - {code: JP, name: Japão, languages: [ja], dataforseo_location_code: 2392}
   - {code: FR, name: França, languages: [fr], dataforseo_location_code: 2250}
 
-# Até 5 nichos no MVP. Dois prioritários definidos; demais em aberto.
+# Nichos de PREFERÊNCIA (opcionais). A descoberta aberta não se limita a eles: apenas registra
+# afinidade. O filtro editorial é a lista de exclusões em `discovery.excluded_categories`.
 niches:
   - {id: sci_tech, label: "Ciência, tecnologia e engenharia", active: true}
   - {id: history, label: "História, civilizações e curiosidades", active: true}
@@ -117,12 +118,47 @@ sources:
         max_limit: 100
         credits: 5
         data_class: outliers
+      outlier_feed:           # descoberta aberta: sem palavra-chave = feed amplo do idioma
+        tool: vidiq_outliers
+        args: {language: "{language}", limit: "{limit}", contentType: long}
+        languages: [en, es, ko, de, hi, ar, th, pl, it, ja, fr, tr, ru, pt, uk]
+        max_limit: 100
+        credits: 5
+        data_class: outliers
+      trending_feed:
+        tool: vidiq_trending_videos
+        args: {videoFormat: long, videoTitleLanguage: "{language}", limit: "{limit}"}
+        languages: [en, es, ja, ru, ko, ar, hi, vi, id, th, tr, de, fr, pl, pt, uk, it, mr, fa]
+        max_limit: 50
+        credits: 5
+        data_class: outliers
       video_search:
         tool: vidiq_youtube_search
         args: {query: "{query}", regionCode: "{region}", type: [video], limit: "{limit}", publishedAfter: "{published_after}"}
         max_limit: 50
         credits: 5
         data_class: youtube_search
+
+# Descoberta aberta: varre o que está em alta por idioma/mercado, sem nichos pré-definidos.
+# Decisão do operador (29/11/2026): filtrar só por categorias excluídas; conteúdo infantil
+# permanece (sinalizado, não excluído).
+discovery:
+  languages: [en, es, pt, de, ja, fr]
+  excluded_categories:
+    - {id: music, label: "Música e videoclipes"}
+    - {id: gaming, label: "Gameplay e transmissões ao vivo de jogos"}
+    - {id: reactions, label: "Reações a outros vídeos"}
+    - {id: celebrity_gossip, label: "Fofoca e celebridades"}
+    - {id: breaking_news, label: "Notícias quentes que envelhecem em dias"}
+    - {id: partisan_politics, label: "Política partidária"}
+    - {id: medical_financial_advice, label: "Conselhos médicos ou financeiros"}
+  feeds:                      # resultados por chamada, por tipo de feed
+    outliers: 30              # vidIQ: 5 créditos por idioma
+    trending: 30              # vidIQ: 5 créditos por idioma
+    popular: 30               # YouTube (lista oficial em alta): 1 unidade de cota por mercado
+  max_candidates_per_language: 60
+  classification_batch: 30
+  cluster_similarity: 0.82    # INICIAL, sem calibração: agrupa vídeos no mesmo assunto
 
 benchmark:
   sample_file: config/benchmark_subjects.yaml

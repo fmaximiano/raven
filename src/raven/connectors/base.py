@@ -32,6 +32,7 @@ class Capability(StrEnum):
     CHANNEL_DISCOVERY = "channel_discovery"
     SEARCH_TRENDS = "search_trends"
     KEYWORD_VOLUME = "keyword_volume"
+    DISCOVERY_FEED = "discovery_feed"  # o que está em alta, sem palavra-chave
 
 
 class ConnectorInfo(BaseModel):
@@ -47,6 +48,7 @@ class ConnectorInfo(BaseModel):
     cost_unit: str  # "quota_units", "credits", "usd"
     docs: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+    feed_kinds: list[str] = Field(default_factory=list)  # tipos de feed de descoberta oferecidos
 
 
 class CallCost(BaseModel):
@@ -158,6 +160,12 @@ class Connector(abc.ABC):
 
     async def search_outliers(self, req: VideoSearchRequest) -> VideoSearchResult:
         raise self._unsupported(Capability.OUTLIER_SEARCH)
+
+    async def discovery_feed(
+        self, kind: str, *, language: str | None, region: str | None, limit: int
+    ) -> VideoSearchResult:
+        """Feed sem palavra-chave (outliers, em alta, populares) para a descoberta aberta."""
+        raise self._unsupported(Capability.DISCOVERY_FEED)
 
     async def search_trends(self, req: TrendsRequest) -> list[TrendSeries]:
         raise self._unsupported(Capability.SEARCH_TRENDS)

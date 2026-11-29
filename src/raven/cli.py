@@ -219,6 +219,34 @@ def investigate(
     typer.echo(f"Dossiê: {ctx.store.root / result.run_id / 'dossier.md'}")
 
 
+@app.command()
+def discover(
+    languages: Annotated[str, typer.Option(help="Idiomas a varrer")] = "en,es,pt,de,ja,fr",
+    feeds: Annotated[
+        str, typer.Option(help="outliers,trending (vidIQ) e popular (YouTube)")
+    ] = "outliers,trending,popular",
+    simulate: Annotated[bool, typer.Option(help="Conectores e LLM simulados (sem custo)")] = False,
+) -> None:
+    """Descoberta aberta: o que está em alta por idioma, sem nichos pré-definidos."""
+    from raven.services import DiscoveryParams, run_discovery
+
+    ctx = Ctx()
+    try:
+        run_id = asyncio.run(
+            run_discovery(
+                ctx, DiscoveryParams(languages=_csv(languages), feeds=_csv(feeds), simulate=simulate)
+            )
+        )
+    except (ValueError, MissingCredential) as exc:
+        raise _fail(str(exc)) from exc
+    manifest = json.loads((ctx.store.root / run_id / "manifest.json").read_text(encoding="utf-8"))
+    typer.secho(f"Execução {run_id}{' (SIMULADA)' if manifest['simulated'] else ''}", bold=True)
+    typer.echo(
+        f"  {manifest['candidates']} vídeos coletados · {manifest['subjects']} assuntos · {manifest['issues']} falha(s)"
+    )
+    typer.echo(f"Relatório: {ctx.store.root / run_id / 'report.md'}")
+
+
 # ---- dados ----------------------------------------------------------------------------------
 
 

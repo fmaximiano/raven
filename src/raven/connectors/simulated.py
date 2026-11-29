@@ -22,6 +22,19 @@ from raven.connectors.base import (
 )
 from raven.domain import Provenance, TrendPoint, TrendSeries, VideoRef
 
+SIM_THEMES = [
+    "ponte suspensa que resistiu a terremoto",
+    "queda do império romano",
+    "buraco negro fotografado",
+    "cidade perdida na selva",
+    "clipe musical de sucesso",
+    "gameplay de jogo de tiro",
+    "desenho infantil de dinossauros",
+    "fofoca de famosos",
+    "trem mais rápido do mundo",
+    "naufrágio histórico",
+]
+
 
 def _h(*parts: str) -> int:
     return int(hashlib.sha256("|".join(parts).encode()).hexdigest()[:8], 16)
@@ -36,7 +49,13 @@ class SimulatedConnector(Connector):
             connector_version="0.1.0",
             api_version="n/a",
             status=ConnectorStatus.SIMULATED,
-            capabilities=[Capability.VIDEO_SEARCH, Capability.OUTLIER_SEARCH, Capability.SEARCH_TRENDS],
+            capabilities=[
+                Capability.VIDEO_SEARCH,
+                Capability.OUTLIER_SEARCH,
+                Capability.SEARCH_TRENDS,
+                Capability.DISCOVERY_FEED,
+            ],
+            feed_kinds=["outliers", "trending", "popular"],
             supports_language_filter=True,
             supports_region_filter=True,
             data_classes=["any"],
@@ -74,6 +93,34 @@ class SimulatedConnector(Connector):
             cost=CallCost(units=0, unit="usd", usd=0.0),
             latency_ms=1.0,
             applied_filters={"language": req.language, "region": req.region},
+        )
+
+    async def discovery_feed(
+        self, kind: str, *, language: str | None, region: str | None, limit: int
+    ) -> VideoSearchResult:
+        """Feed sintético com temas recorrentes entre idiomas (alguns a excluir, um infantil)."""
+        seed = _h(self.source_id, kind, language or "", region or "")
+        n = min(limit, len(SIM_THEMES))
+        start = seed % len(SIM_THEMES)
+        videos = []
+        for i in range(n):
+            theme = SIM_THEMES[(start + i) % len(SIM_THEMES)]
+            vid = f"SIM-{_h(theme, language or '', kind) % 10**8:08d}"
+            videos.append(
+                VideoRef(
+                    platform_id=vid,
+                    title=f"[SIMULADO] {theme} ({language or region})",
+                    channel_title=f"Canal simulado {(seed + i) % 23}",
+                    published_at=datetime(2026, 9, 1, tzinfo=UTC) + timedelta(days=(seed + i) % 60),
+                    language_hint=language,
+                    statistics={"view_count": (seed * (i + 3)) % 900_000},
+                    vendor_metrics={"breakoutScore": round(1 + (seed >> i) % 40 / 3, 1)},
+                    provenance=self._prov(),
+                )
+            )
+        req = VideoSearchRequest(query="", language=language, region=region, max_results=limit)
+        return VideoSearchResult(
+            request=req, videos=videos, cost=CallCost(units=0, unit="usd", usd=0.0), latency_ms=1.0
         )
 
     async def search_outliers(self, req: VideoSearchRequest) -> VideoSearchResult:
