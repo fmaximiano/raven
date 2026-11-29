@@ -1,14 +1,16 @@
 """vidIQ via MCP remoto (https://mcp.vidiq.com/mcp).
 
-Estado: SOMENTE INTERFACE. Fatos documentados (support.vidiq.com, artigo 15082430):
-- Único acesso programático descrito é MCP; não há REST documentado.
-- Autenticação por OAuth ou chave somente-leitura (Account Settings > MCP). O cabeçalho da chave
-  NÃO é documentado: assume-se `Authorization: Bearer` e o teste autenticado confirma ou refuta.
-- Pesquisa (keyword_research, outliers, trending_videos, stats) custa 5 créditos por chamada.
-- Parâmetros das ferramentas, filtros de idioma/país e formato de resposta não são documentados.
+Fatos observados em 29/11/2026 (teste autenticado + catálogo tools/list, 88 ferramentas):
+- Chave somente-leitura com `Authorization: Bearer` funciona a partir de um backend.
+- `vidiq_outliers`: filtro `language` (título; en, es, ko, de, hi, ar, th, pl, it, ja, fr, tr, ru,
+  pt, uk). Buscas fora do inglês cobrem só os últimos 6 meses. `channelCountry` é o país-sede do
+  canal, NÃO o mercado/público — por isso não é usado como filtro de mercado.
+- `vidiq_youtube_search`: busca geral no YouTube com `regionCode`, sem filtro de idioma.
+- Pesquisas custam 5 créditos por chamada (descrição de cada ferramenta).
 
-Por isso, o mapeamento capacidade -> ferramenta fica em `config/raven.yaml` (sources.vidiq.tool_map),
-preenchido após `raven sources tools vidiq` (tools/list não consome créditos).
+O mapeamento capacidade -> ferramenta fica em `config/raven.yaml` (sources.vidiq.tool_map).
+O formato de resposta de `vidiq_outliers` não tem schema publicado: a leitura é tolerante e
+uma resposta ilegível vira erro explícito (BadResponse), nunca "zero resultados".
 """
 
 from __future__ import annotations
@@ -16,10 +18,12 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 from raven.connectors.base import (
     AuthError,
+    BadResponse,
     CallCost,
     Capability,
     CapabilityNotSupported,
@@ -69,10 +73,14 @@ def _walk_dicts(obj: Any) -> Iterator[dict[str, Any]]:
 
 
 def extract_videos(payload: Any) -> list[dict[str, Any]]:
-    """Normalização tolerante: procura objetos com id de vídeo e título em qualquer nível."""
+    """Normalização tolerante: procura objetos com id de vídeo e título em qualquer nível.
+
+    Ignora canais e playlists (`kind` diferente de "video"), presentes em vidiq_youtube_search."""
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
     for d in _walk_dicts(payload):
+        if d.get("kind") not in (None, "video"):
+            continue
         vid = d.get("videoId") or d.get("video_id") or d.get("youtubeId")
         if not vid and isinstance(d.get("id"), str) and len(d["id"]) == 11:
             vid = d["id"]
@@ -89,16 +97,17 @@ class VidIQConnector(Connector):
         name="vidIQ (MCP)",
         connector_version="0.1.0",
         api_version="mcp",
-        status=ConnectorStatus.INTERFACE_ONLY,
+        status=ConnectorStatus.REAL,
         capabilities=[Capability.OUTLIER_SEARCH, Capability.VIDEO_SEARCH],
-        supports_language_filter=False,  # desconhecido até inspeção de tools/list
-        supports_region_filter=False,
-        data_classes=["outliers", "keywords"],
+        supports_language_filter=True,  # vidiq_outliers.language
+        supports_region_filter=True,  # vidiq_youtube_search.regionCode
+        data_classes=["outliers", "youtube_search"],
         cost_unit="credits",
         docs=["https://vidiq.com/mcp/", "https://support.vidiq.com/en/articles/15082430-vidiq-mcp"],
         limitations=[
-            "Somente MCP; uso headless com chave não documentado",
-            "Nomes/parâmetros das ferramentas exigem descoberta via tools/list",
+            "Somente MCP (sem REST); chave somente-leitura funciona a partir do servidor",
+            "Outliers fora do inglês cobrem só os últimos 6 meses",
+            "Outliers filtram idioma do título, não mercado; busca geral filtra região, não idioma",
             "5 créditos por chamada de pesquisa; créditos compartilhados com o app",
             "Plano Free: 150 créditos/mês (~30 pesquisas); MAX: 6.000",
         ],
@@ -117,7 +126,7 @@ class VidIQConnector(Connector):
         self._key = api_key
         self.ledger = ledger
         self.mcp_url = mcp_url
-        # Ex.: {"outlier_search": {"tool": "outliers", "args": {"query": "{query}", "limit": "{limit}"}}}
+        # Ex.: {"outlier_search": {"tool": "vidiq_outliers", "args": {"keyword": "{query}"}}}
         self.tool_map = tool_map or {}
         self.credits_per_day = credits_per_day
         self.usd_per_credit = usd_per_credit
@@ -210,29 +219,49 @@ class VidIQConnector(Connector):
             observed={"tools": [t["name"] for t in tools]},
         )
 
-    async def search_outliers(self, req: VideoSearchRequest) -> VideoSearchResult:
-        spec = self.tool_map.get(Capability.OUTLIER_SEARCH.value)
-        if not spec:
-            raise CapabilityNotSupported(
-                SOURCE_ID, "tool_map.outlier_search não configurado (rode `raven sources tools vidiq`)"
-            )
-        used = self.ledger.units_since(SOURCE_ID, start_of_utc_day())
-        if used + RESEARCH_CREDITS > self.credits_per_day:
-            raise QuotaExceeded(SOURCE_ID, f"limite diário local de créditos ({used})")
-        values = {
+    def _build_args(self, spec: dict[str, Any], req: VideoSearchRequest) -> tuple[dict[str, Any], list[str]]:
+        """Preenche os argumentos da ferramenta a partir do pedido; devolve (args, filtros ignorados)."""
+        languages = spec.get("languages")
+        language_ok = bool(req.language) and (not languages or req.language in languages)
+        values: dict[str, Any] = {
             "query": req.query,
-            "limit": req.max_results,
-            "language": req.language or "",
-            "region": req.region or "",
+            "limit": min(req.max_results, int(spec.get("max_limit", req.max_results))),
+            "language": req.language if language_ok else None,
+            "region": req.region.upper() if req.region else None,
+            "published_after": req.published_after.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if req.published_after
+            else None,
         }
         args: dict[str, Any] = {}
+        used: set[str] = set()
         for k, template in (spec.get("args") or {}).items():
             if isinstance(template, str) and template.startswith("{") and template.endswith("}"):
-                v = values.get(template[1:-1])
+                name = template[1:-1]
+                v = values.get(name)
                 if v not in ("", None):
                     args[k] = v
+                    used.add(name)
             else:
-                args[k] = template
+                args[k] = template  # constante (ex.: type=["video"])
+        requested = {
+            "language": req.language,
+            "region": req.region,
+            "published_after": req.published_after,
+        }
+        ignored = [f for f, v in requested.items() if v and f not in used]
+        return args, ignored
+
+    async def _call_mapped(self, capability: Capability, req: VideoSearchRequest) -> VideoSearchResult:
+        spec = self.tool_map.get(capability.value)
+        if not spec:
+            raise CapabilityNotSupported(
+                SOURCE_ID, f"tool_map.{capability.value} não configurado (veja o catálogo em Fontes)"
+            )
+        credits = int(spec.get("credits", RESEARCH_CREDITS))
+        used = self.ledger.units_since(SOURCE_ID, start_of_utc_day())
+        if used + credits > self.credits_per_day:
+            raise QuotaExceeded(SOURCE_ID, f"limite diário local de créditos ({used}/{self.credits_per_day})")
+        args, ignored = self._build_args(spec, req)
         t0 = time.perf_counter()
         ok = False
         try:
@@ -242,44 +271,83 @@ class VidIQConnector(Connector):
             self.ledger.record(
                 source_id=SOURCE_ID,
                 operation=f"mcp.{spec['tool']}",
-                units=RESEARCH_CREDITS,  # custo documentado; saldo real conferir via ferramenta de créditos
+                units=credits,  # custo informado na descrição da ferramenta
                 unit="credits",
-                usd=RESEARCH_CREDITS * self.usd_per_credit,
+                usd=credits * self.usd_per_credit,
                 run_id=current_run_id.get(),
                 ok=ok,
             )
         if not ok:
-            raise ConnectorError(SOURCE_ID, f"ferramenta retornou erro: {str(res)[:300]}")
-        payload: Any = _field(res, "structured_content", "structuredContent")
-        if payload is None:
-            texts = [getattr(c, "text", "") for c in getattr(res, "content", [])]
-            try:
-                payload = json.loads("".join(texts))
-            except ValueError:
-                payload = {}
-        videos = [
-            VideoRef(
-                platform_id=d["_video_id"],
-                title=d["_title"],
-                channel_title=d.get("channelTitle") or d.get("channel_name"),
-                statistics={"view_count": d.get("views") or d.get("viewCount")},
-                vendor_metrics={k: v for k, v in d.items() if "outlier" in k.lower() or "score" in k.lower()},
-                provenance=Provenance(
-                    source_id=SOURCE_ID, data_class="outliers", endpoint=f"mcp:{spec['tool']}"
-                ),
+            raise ConnectorError(
+                SOURCE_ID, f"ferramenta {spec['tool']} retornou erro: {_content_text(res)[:300]}"
             )
-            for d in extract_videos(payload)
-        ][: req.max_results]
-        applied = set(args)
-        ignored = [f for f in ("language", "region") if values[f] and f not in applied]
+        payload = parse_payload(res)
+        data_class = str(spec.get("data_class", "outliers"))
+        videos = [_to_video(d, spec["tool"], data_class) for d in extract_videos(payload)][: req.max_results]
         return VideoSearchResult(
             request=req,
             videos=videos,
-            cost=CallCost(units=RESEARCH_CREDITS, unit="credits", usd=RESEARCH_CREDITS * self.usd_per_credit),
+            cost=CallCost(units=credits, unit="credits", usd=credits * self.usd_per_credit),
             latency_ms=(time.perf_counter() - t0) * 1000,
-            applied_filters=args,
+            applied_filters={k: v for k, v in args.items() if k != "keyword" and k != "query"},
             ignored_filters=ignored,
         )
 
+    async def search_outliers(self, req: VideoSearchRequest) -> VideoSearchResult:
+        return await self._call_mapped(Capability.OUTLIER_SEARCH, req)
+
     async def search_videos(self, req: VideoSearchRequest) -> VideoSearchResult:
-        return await self.search_outliers(req)
+        cap = (
+            Capability.VIDEO_SEARCH
+            if Capability.VIDEO_SEARCH.value in self.tool_map
+            else Capability.OUTLIER_SEARCH
+        )
+        return await self._call_mapped(cap, req)
+
+
+def _content_text(res: Any) -> str:
+    return "".join(getattr(c, "text", "") or "" for c in (getattr(res, "content", None) or []))
+
+
+def parse_payload(res: Any) -> Any:
+    """Conteúdo estruturado ou, na falta dele, o texto como JSON. Nunca devolve vazio em silêncio:
+    uma resposta ilegível viraria um falso "zero resultados" nas métricas do benchmark."""
+    payload = _field(res, "structured_content", "structuredContent")
+    if payload is not None:
+        return payload
+    text = _content_text(res).strip()
+    if not text:
+        raise BadResponse(SOURCE_ID, "resposta sem conteúdo")
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise BadResponse(SOURCE_ID, f"resposta não é JSON (início: {text[:200]!r})") from exc
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def _to_video(d: dict[str, Any], tool: str, data_class: str) -> VideoRef:
+    metric_keys = ("outlierScore", "breakoutScore", "score", "vph", "engagementRate")
+    return VideoRef(
+        platform_id=d["_video_id"],
+        title=d["_title"],
+        channel_id=d.get("channelId"),
+        channel_title=d.get("channelTitle") or d.get("channel_name"),
+        description=(d.get("description") or None) if isinstance(d.get("description"), str) else None,
+        published_at=_parse_dt(d.get("publishedAt") or d.get("videoPublishedAt")),
+        language_hint=d.get("videoTitleLanguage") or d.get("language"),
+        statistics={
+            "view_count": d.get("viewCount") if d.get("viewCount") is not None else d.get("views"),
+            "channel_subscribers": d.get("subscriberCount"),
+        },
+        vendor_metrics={k: d[k] for k in metric_keys if d.get(k) is not None},
+        provenance=Provenance(source_id=SOURCE_ID, data_class=data_class, endpoint=f"mcp:{tool}"),
+        metrics_data_class=data_class,
+    )
