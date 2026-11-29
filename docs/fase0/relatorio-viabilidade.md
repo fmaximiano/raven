@@ -4,7 +4,7 @@
 
 ## 1. Resumo
 
-O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 76 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
+O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 86 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
 
 A verificação documental trouxe três achados que **mudam o plano**:
 
@@ -35,7 +35,7 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | Imagem Docker para o Railway | Construída e executada localmente (volume, permissões, health check, fluxo completo) | `Dockerfile`, `docs/deploy-railway.md` |
 | Docker Compose, PostgreSQL | Adiados para a Fase 1 | — |
 
-Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **76 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
+Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **86 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
 
 ## 2.1 Testes autenticados (Etapa A, 29/11/2026)
 
@@ -48,6 +48,21 @@ Teste de autenticação real pela interface no Railway:
 | DataForSEO | ❌ 401 (código 40100) | Credencial recusada; ver seção 6 |
 | OutlierKit | — | Sem API no plano gratuito |
 | OpenAI | credencial presente | Ainda não exercitada (a primeira investigação real faz isso) |
+
+### Primeiro benchmark real (`bench-20261129T214259Z-30ac36`)
+
+5 assuntos × 4 idiomas (en, es, pt, ja) × 1 consulta, com Trends.
+
+- **YouTube:** 20/20 chamadas, 20 resultados cada, 40 unidades de cota. Idioma **declarado** pelos vídeos (`defaultAudioLanguage`, informado pelo autor e não verificado) igual ao buscado:
+  - en: 100%;
+  - es: 81%;
+  - pt: **67%** (28% em inglês);
+  - ja: 92%.
+
+  O `relevanceLanguage` é só preferência, e em português isso pesa: um terço dos "equivalentes" brasileiros não está em português. Poucos vídeos se repetem entre idiomas (0 a 10 por assunto, de 64 a 80 únicos), sinal de que as consultas nativas encontram ofertas distintas por mercado.
+- **vidIQ:** 20/20 chamadas sem erro e **0 resultados reconhecidos**, com 100 créditos gastos. O padrão (inclusive em inglês) indica formato de resposta não reconhecido, não ausência de vídeos. O leitor foi corrigido para nunca mais converter formato desconhecido em "zero", e uma chamada de diagnóstico (5 créditos) vai mostrar a resposta bruta.
+- **DataForSEO:** a credencial passou a ser aceita, mas a API exige **verificação da conta** (403, código 40104). Nenhum custo.
+- **OutlierKit:** sem credencial; bloqueado sem custo.
 
 Com isso, **pelo menos uma fonte especializada (vidIQ) está acessível**, que é parte do critério de aceite. Ainda falta mostrar que ela é **utilizável** (cobertura e relevância no benchmark) e confirmar as condições de uso.
 

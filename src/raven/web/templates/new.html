@@ -35,7 +35,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <h2 style="margin-top:0">Benchmark de fontes</h2>
     <label>Fornecedores</label>
-    <div class="checks">{% for p in providers %}<label><input type="checkbox" name="providers" value="{{ p }}" checked> {{ p }}</label>{% endfor %}</div>
+    <div class="checks">{% for p in providers %}<label><input type="checkbox" name="providers" value="{{ p }}" {% if configured[p] %}checked{% endif %}> {{ p }}{% if not configured[p] %} <span class="muted">(sem credencial)</span>{% endif %}</label>{% endfor %}</div>
     <label>Idiomas</label>
     <div class="checks">{% for l in languages %}<label><input type="checkbox" name="languages" value="{{ l }}" {% if l in ('en','es','pt','ja') %}checked{% endif %}> {{ l }}</label>{% endfor %}</div>
     <div class="grid" style="gap:8px">

@@ -203,6 +203,12 @@ def create_app(secrets_override: Secrets | None = None) -> FastAPI:
             markets=ctx.cfg.markets,
             languages=ctx.cfg.languages,
             providers=["youtube_data", "dataforseo", "outlierkit", "vidiq"],
+            configured={
+                "youtube_data": sec.youtube_api_key is not None,
+                "dataforseo": sec.dataforseo_login is not None and sec.dataforseo_password is not None,
+                "outlierkit": sec.outlierkit_api_key is not None,
+                "vidiq": sec.vidiq_api_key is not None,
+            },
         )
 
     @app.post("/tarefas/investigacao", dependencies=[Csrf])
@@ -360,6 +366,35 @@ def create_app(secrets_override: Secrets | None = None) -> FastAPI:
             media_type="application/json",
             headers={"Content-Disposition": 'attachment; filename="vidiq-mcp-tools.json"'},
         )
+
+    @app.post("/fontes/vidiq/diagnostico", dependencies=[Csrf], response_class=HTMLResponse)
+    async def vidiq_diagnose(
+        request: Request,
+        _: Auth,
+        query: Annotated[str, Form()] = "James Webb telescope",
+        language: Annotated[str, Form()] = "en",
+    ) -> HTMLResponse:
+        """Uma busca real de outliers no vidIQ (5 créditos) mostrando a resposta bruta."""
+        from raven.connectors.base import ConnectorError, VideoSearchRequest
+        from raven.connectors.vidiq import VidIQConnector
+
+        conns = build_connectors(ctx.cfg, ctx.secrets, ctx.ledger)
+        conn = conns.get("vidiq")
+        result: dict[str, Any] | None = None
+        error: str | None = None
+        try:
+            if not isinstance(conn, VidIQConnector):
+                raise HTTPException(400, "Conector do vidIQ desativado na configuração.")
+            result = await conn.diagnose(
+                VideoSearchRequest(
+                    query=query.strip()[:200] or "James Webb telescope", language=language, max_results=5
+                )
+            )
+        except ConnectorError as exc:
+            error = str(exc)
+        finally:
+            await close_all(conns)
+        return render(request, "diagnose.html", result=result, error=error, query=query, language=language)
 
     @app.get("/custos", response_class=HTMLResponse)
     def costs(request: Request, _: Auth, dias: int = 30) -> HTMLResponse:
