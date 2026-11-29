@@ -264,3 +264,69 @@ def test_unhandled_error_shows_friendly_page(tmp_path, monkeypatch):
     with TestClient(create_app(_secrets(tmp_path)), raise_server_exceptions=False) as c:
         r = c.get("/custos", auth=AUTH)
     assert r.status_code == 500 and "Referência" in r.text and "falha interna" not in r.text
+
+
+def test_vidiq_diagnose_shows_raw_response(client, monkeypatch):
+    from raven.connectors.vidiq import VidIQConnector
+
+    async def fake_diagnose(self, req):
+        return {
+            "tool": "vidiq_outliers",
+            "args": {"keyword": req.query},
+            "is_error": False,
+            "parsed": "0 vídeo(s) reconhecido(s)",
+            "raw": '{"structured_content": {"<b>x</b>": 1}}',
+        }
+
+    monkeypatch.setattr(VidIQConnector, "diagnose", fake_diagnose)
+    csrf = _csrf_token(client.app.state.ctx.secrets)  # type: ignore[attr-defined]
+    r = client.post(
+        "/fontes/vidiq/diagnostico", auth=AUTH, data={"csrf": csrf, "query": "Hashima", "language": "ja"}
+    )
+    assert r.status_code == 200 and "Resposta bruta" in r.text and "0 vídeo(s)" in r.text
+    assert "<b>x</b>" not in r.text  # conteúdo externo escapado
+
+
+def test_benchmark_form_checks_only_configured_providers(tmp_path):
+    sec = _secrets(tmp_path).model_copy(update={"youtube_api_key": SecretStr("k")})
+    with TestClient(create_app(sec)) as c:
+        html = c.get("/novo", auth=AUTH).text
+    assert 'value="youtube_data" checked' in html
+    assert 'value="vidiq" checked' not in html and 'vidiq <span class="muted">(sem credencial)' in html
+
+
+def test_report_includes_raw_excerpt_for_empty_provider(tmp_path):
+    import json as _json
+
+    from raven.benchmark.protocol import BenchmarkCall
+    from raven.benchmark.report import render_report
+
+    run = tmp_path / "bench-x"
+    run.mkdir()
+    (run / "manifest.json").write_text(
+        _json.dumps(
+            {
+                "run_id": "bench-x",
+                "sample_hash": "h",
+                "subjects": ["s"],
+                "languages": ["en"],
+                "queries_per_language": 1,
+                "results_per_query": 20,
+                "provider_status": {"vidiq": "real"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    call = BenchmarkCall(
+        subject_id="s",
+        language="en",
+        market="US",
+        provider="vidiq",
+        query="q",
+        ok=True,
+        n_results=0,
+        raw_excerpt='{"structured_content": {"result": "algo"}}',
+    )
+    (run / "results.jsonl").write_text(call.model_dump_json() + "\n", encoding="utf-8")
+    report = render_report(run)
+    assert "Respostas sem resultado" in report and "algo" in report

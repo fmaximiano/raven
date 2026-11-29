@@ -281,9 +281,9 @@ class VidIQConnector(Connector):
             raise ConnectorError(
                 SOURCE_ID, f"ferramenta {spec['tool']} retornou erro: {_content_text(res)[:300]}"
             )
-        payload = parse_payload(res)
         data_class = str(spec.get("data_class", "outliers"))
-        videos = [_to_video(d, spec["tool"], data_class) for d in extract_videos(payload)][: req.max_results]
+        found = videos_from_response(res)
+        videos = [_to_video(d, spec["tool"], data_class) for d in found][: req.max_results]
         return VideoSearchResult(
             request=req,
             videos=videos,
@@ -291,7 +291,42 @@ class VidIQConnector(Connector):
             latency_ms=(time.perf_counter() - t0) * 1000,
             applied_filters={k: v for k, v in args.items() if k != "keyword" and k != "query"},
             ignored_filters=ignored,
+            raw_excerpt=None if videos else raw_excerpt(res),
         )
+
+    async def diagnose(self, req: VideoSearchRequest) -> dict[str, Any]:
+        """Uma chamada real de busca de outliers (custa créditos) devolvendo a resposta bruta."""
+        spec = self.tool_map.get(Capability.OUTLIER_SEARCH.value)
+        if not spec:
+            raise CapabilityNotSupported(SOURCE_ID, "tool_map.outlier_search não configurado")
+        args, _ignored = self._build_args(spec, req)
+        credits = int(spec.get("credits", RESEARCH_CREDITS))
+        ok = False
+        try:
+            res = await self._session_call("call_tool", spec["tool"], args)
+            ok = not _field(res, "is_error", "isError", default=False)
+        finally:
+            self.ledger.record(
+                source_id=SOURCE_ID,
+                operation=f"mcp.{spec['tool']}.diagnostico",
+                units=credits,
+                unit="credits",
+                usd=credits * self.usd_per_credit,
+                run_id=current_run_id.get(),
+                ok=ok,
+            )
+        parsed: str
+        try:
+            parsed = f"{len(videos_from_response(res))} vídeo(s) reconhecido(s)"
+        except BadResponse as exc:
+            parsed = str(exc)
+        return {
+            "tool": spec["tool"],
+            "args": args,
+            "is_error": not ok,
+            "parsed": parsed,
+            "raw": raw_excerpt(res, 20000),
+        }
 
     async def search_outliers(self, req: VideoSearchRequest) -> VideoSearchResult:
         return await self._call_mapped(Capability.OUTLIER_SEARCH, req)
@@ -309,19 +344,70 @@ def _content_text(res: Any) -> str:
     return "".join(getattr(c, "text", "") or "" for c in (getattr(res, "content", None) or []))
 
 
-def parse_payload(res: Any) -> Any:
-    """Conteúdo estruturado ou, na falta dele, o texto como JSON. Nunca devolve vazio em silêncio:
-    uma resposta ilegível viraria um falso "zero resultados" nas métricas do benchmark."""
-    payload = _field(res, "structured_content", "structuredContent")
-    if payload is not None:
-        return payload
+def raw_excerpt(res: Any, limit: int = 4000) -> str:
+    """Trecho da resposta bruta (estruturada + texto) para diagnóstico de formato."""
+    parts: dict[str, Any] = {}
+    structured = _field(res, "structured_content", "structuredContent")
+    if structured is not None:
+        parts["structured_content"] = structured
+    text = _content_text(res)
+    if text:
+        parts["text"] = text
+    return json.dumps(parts, ensure_ascii=False, default=str)[:limit]
+
+
+def _expand_json_strings(obj: Any, depth: int = 0) -> Any:
+    """Abre JSON embutido em strings (ex.: {"result": "{...}"}), comum em servidores MCP."""
+    if depth > 4:
+        return obj
+    if isinstance(obj, str):
+        t = obj.strip()
+        if t[:1] in "{[":
+            try:
+                return _expand_json_strings(json.loads(t), depth + 1)
+            except ValueError:
+                return obj
+        return obj
+    if isinstance(obj, dict):
+        return {k: _expand_json_strings(v, depth + 1) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_expand_json_strings(v, depth + 1) for v in obj]
+    return obj
+
+
+def _has_records(obj: Any) -> bool:
+    """Há registros quando alguma lista contém objetos (ex.: {"items": [{...}]}).
+    Objetos soltos, como {"meta": {"page": 1}}, não contam."""
+    if isinstance(obj, list):
+        return any(isinstance(x, dict) for x in obj) or any(_has_records(x) for x in obj)
+    if isinstance(obj, dict):
+        return any(_has_records(v) for v in obj.values())
+    return False
+
+
+def videos_from_response(res: Any) -> list[dict[str, Any]]:
+    """Extrai vídeos da resposta. Nunca devolve vazio em silêncio quando há registros: um formato
+    não reconhecido viraria um falso "zero resultados" nas métricas do benchmark."""
+    candidates: list[Any] = []
+    structured = _field(res, "structured_content", "structuredContent")
+    if structured is not None:
+        candidates.append(_expand_json_strings(structured))
     text = _content_text(res).strip()
-    if not text:
-        raise BadResponse(SOURCE_ID, "resposta sem conteúdo")
-    try:
-        return json.loads(text)
-    except ValueError as exc:
-        raise BadResponse(SOURCE_ID, f"resposta não é JSON (início: {text[:200]!r})") from exc
+    text_error: str | None = None
+    if text:
+        try:
+            candidates.append(_expand_json_strings(json.loads(text)))
+        except ValueError:
+            text_error = f"resposta não é JSON (início: {text[:200]!r})"
+    if not candidates:
+        raise BadResponse(SOURCE_ID, text_error or "resposta sem conteúdo")
+    for payload in candidates:
+        found = extract_videos(payload)
+        if found:
+            return found
+    if any(_has_records(p) for p in candidates):
+        raise BadResponse(SOURCE_ID, f"formato de resposta não reconhecido: {raw_excerpt(res, 600)}")
+    return []  # vazio de verdade: nenhuma lista de registros na resposta
 
 
 def _parse_dt(value: Any) -> datetime | None:

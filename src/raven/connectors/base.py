@@ -72,6 +72,7 @@ class VideoSearchResult(BaseModel):
     applied_filters: dict[str, Any] = Field(default_factory=dict)
     ignored_filters: list[str] = Field(default_factory=list)  # filtros pedidos e não suportados
     request_ref: str | None = None
+    raw_excerpt: str | None = None  # trecho da resposta bruta quando nada foi extraído (diagnóstico)
 
 
 class TrendsRequest(BaseModel):

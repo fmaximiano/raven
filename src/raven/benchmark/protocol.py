@@ -71,6 +71,7 @@ class BenchmarkCall(BaseModel):
     latency_ms: float = 0.0
     ignored_filters: list[str] = Field(default_factory=list)
     simulated: bool = False
+    raw_excerpt: str | None = None  # resposta bruta quando o fornecedor devolveu zero resultados
 
 
 class TrendsCall(BaseModel):
@@ -217,6 +218,7 @@ class BenchmarkRunner:
             cost_usd=res.cost.usd,
             latency_ms=res.latency_ms,
             ignored_filters=res.ignored_filters,
+            raw_excerpt=res.raw_excerpt,
             simulated=any(v.provenance.simulated for v in res.videos)
             or conn.info.status is ConnectorStatus.SIMULATED,
         )

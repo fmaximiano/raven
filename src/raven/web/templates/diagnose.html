@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Diagnóstico vidIQ · RAVEN{% endblock %}
+{% block content %}
+<p><a href="/fontes">← Fontes</a></p>
+<h1>Diagnóstico da busca do vidIQ</h1>
+<div class="card">
+  <p class="muted" style="margin:0">Consulta: <code>{{ query }}</code> · idioma <code>{{ language }}</code> · custo registrado: 5 créditos</p>
+  {% if error %}
+    <p class="err">{{ error }}</p>
+  {% else %}
+    <p style="margin:8px 0 0">Ferramenta <code>{{ result.tool }}</code> · argumentos <code>{{ result.args }}</code></p>
+    <p class="{{ 'err' if result.is_error else 'ok' }}" style="margin:8px 0 0">
+      {{ 'A ferramenta indicou erro.' if result.is_error else 'Chamada concluída.' }} Leitura do RAVEN: {{ result.parsed }}</p>
+  {% endif %}
+</div>
+{% if result %}
+<div class="card">
+  <strong>Resposta bruta</strong> <span class="muted">(até 20 mil caracteres)</span>
+  <p class="hint">Copie este conteúdo e envie a quem mantém o RAVEN: é com ele que o leitor de respostas é ajustado.</p>
+  <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;background:var(--code);padding:12px;border-radius:8px">{{ result.raw }}</pre>
+</div>
+{% endif %}
+{% endblock %}

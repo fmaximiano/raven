@@ -104,6 +104,7 @@ def compute_metrics(
             "blocked": sum(c.blocked for c in pc),
             "errors": sum(1 for c in pc if not c.ok and not c.blocked),
             "error_samples": sorted({(c.error or "")[:140] for c in pc if not c.ok})[:3],
+            "empty_sample": next((c.raw_excerpt for c in ok if c.n_results == 0 and c.raw_excerpt), None),
             "results_per_call": round(statistics.mean([c.n_results for c in ok]), 1) if ok else None,
             "zero_result_calls": sum(1 for c in ok if c.n_results == 0),
             "cost_units": round(sum(c.cost_units for c in ok), 4),
@@ -159,6 +160,12 @@ def render_report(run_dir: Path) -> str:
         lines.append("\n**Exemplos de erro/bloqueio:**\n")
         for p, samples in errs.items():
             lines.extend(f"- {p}: {s}\n" for s in samples)
+    empties = {p: v["empty_sample"] for p, v in m["providers"].items() if v["empty_sample"]}
+    if empties:
+        lines.append("\n**Respostas sem resultado (trecho bruto, para conferir o formato):**\n")
+        for p, raw in empties.items():
+            snippet = raw[:500].replace("`", "'")
+            lines.append(f"- {p}: `{snippet}`\n")
     lines.append("\n## Qualidade (rótulos humanos)\n\n")
     if not labels:
         lines.append(
