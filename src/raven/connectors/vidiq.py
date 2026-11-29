@@ -132,6 +132,7 @@ class VidIQConnector(Connector):
         self.tool_map = tool_map or {}
         self.credits_per_day = credits_per_day
         self.usd_per_credit = usd_per_credit
+        self._balance_cache: tuple[float, float | None] | None = None
 
     async def _session_call(
         self, method: str, name: str | None = None, args: dict[str, Any] | None = None
@@ -224,6 +225,38 @@ class VidIQConnector(Connector):
             observed=observed,
         )
 
+    async def real_balance(self, max_age_s: float = 60.0) -> float | None:
+        """Saldo real de créditos (vidiq_balance, 0 créditos), com cache curto. None se indisponível."""
+        now = time.monotonic()
+        if self._balance_cache and now - self._balance_cache[0] <= max_age_s:
+            return self._balance_cache[1]
+        info = await self.balance()
+        total = info.get("totalCredits")
+        value = float(total) if isinstance(total, int | float) else None
+        self._balance_cache = (now, value)
+        return value
+
+    async def _ensure_credits(self, credits: int) -> None:
+        """Duas travas: (1) orçamento diário do operador, estimado pelo ledger; (2) saldo REAL no
+        vidIQ, que prevalece sobre estimativas (o custo documentado pode divergir do cobrado)."""
+        used = self.ledger.units_since(SOURCE_ID, start_of_utc_day())
+        if used + credits > self.credits_per_day:
+            raise QuotaExceeded(
+                SOURCE_ID,
+                f"orçamento diário do RAVEN atingido ({used:.0f}/{self.credits_per_day} créditos "
+                "estimados hoje; ajuste sources.vidiq.credits_per_day)",
+            )
+        real = await self.real_balance()
+        if real is not None and real < credits:
+            raise QuotaExceeded(
+                SOURCE_ID, f"saldo insuficiente no vidIQ ({real:.0f} créditos; custo {credits})"
+            )
+        if self._balance_cache and real is not None:
+            self._balance_cache = (
+                self._balance_cache[0],
+                real - credits,
+            )  # desconto otimista até a próxima leitura
+
     async def balance(self) -> dict[str, Any]:
         """Saldo de créditos via vidiq_balance (0 créditos). Falha aqui não invalida o teste."""
         try:
@@ -286,9 +319,7 @@ class VidIQConnector(Connector):
                 SOURCE_ID, f"tool_map.{key} não configurado (veja o catálogo em Fontes)"
             )
         credits = int(spec.get("credits", RESEARCH_CREDITS))
-        used = self.ledger.units_since(SOURCE_ID, start_of_utc_day())
-        if used + credits > self.credits_per_day:
-            raise QuotaExceeded(SOURCE_ID, f"limite diário local de créditos ({used}/{self.credits_per_day})")
+        await self._ensure_credits(credits)
         args, ignored = self._build_args(spec, req)
         t0 = time.perf_counter()
         ok = False

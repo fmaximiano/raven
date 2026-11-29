@@ -107,7 +107,10 @@ sources:
   vidiq:
     enabled: true
     mcp_url: https://mcp.vidiq.com/mcp
-    credits_per_day: 150
+    # Orçamento diário do RAVEN (estimado pelo custo documentado). O saldo REAL do vidIQ é
+    # consultado antes de cada chamada (vidiq_balance, gratuito) e prevalece. Plano Free: 150/mês;
+    # Boost: 2.000/mês (~65/dia); MAX: 6.000/mês.
+    credits_per_day: 300
     # Mapeamento conferido no catálogo tools/list de 29/11/2026 (botão "Baixar catálogo" em Fontes).
     # Placeholders: {query}, {limit}, {language}, {region}, {published_after}.
     tool_map:
@@ -166,6 +169,9 @@ discovery:
   # 10 = Música, 20 = Games. As demais categorias atribuíveis no país são consultadas uma a uma,
   # para que temas de nicho não sejam soterrados pelo entretenimento da lista geral.
   youtube_skip_categories: ["10", "20"]
+  # Vídeos curtos (Shorts) ficam de fora: o plano prioriza vídeos de 8–15 min, e o título de um Short
+  # raramente identifica o assunto. 0 desliga o filtro. O feed do vidIQ já pede só vídeos longos.
+  min_duration_seconds: 180
   max_candidates_per_language: 200
   classification_batch: 30
   # 0.82 separou vídeos do mesmo assunto no primeiro teste real (3 de "Avengers: Doomsday").

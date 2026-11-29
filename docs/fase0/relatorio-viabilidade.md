@@ -4,7 +4,7 @@
 
 ## 1. Resumo
 
-O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 105 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
+O mecanismo de pesquisa está implementado de ponta a ponta: conectores, política de uso por fonte, LLM com orçamento, correspondência multilíngue, score/confiança, dossiê e protocolo de benchmark. Ele roda hoje em modo simulado e passa em 110 testes automatizados. O que falta para decidir a Fase 1 depende de você: credenciais e contratações de teste.
 
 A verificação documental trouxe três achados que **mudam o plano**:
 
@@ -35,7 +35,7 @@ Ponto positivo: o **Trends do DataForSEO aceita `type: youtube`** (interesse de 
 | Imagem Docker para o Railway | Construída e executada localmente (volume, permissões, health check, fluxo completo) | `Dockerfile`, `docs/deploy-railway.md` |
 | Docker Compose, PostgreSQL | Adiados para a Fase 1 | — |
 
-Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **105 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
+Qualidade: `ruff` e `mypy --strict` sem erros. `pytest`: **110 aprovados**. Os 5 testes `live` rodam só com credenciais locais (as chaves estão no Railway); o teste autenticado foi feito pela interface (seção 2.1).
 
 ## 2.1 Testes autenticados (Etapa A, 29/11/2026)
 
@@ -153,6 +153,15 @@ Custo: US$ 0,04 de IA (primeira chamada real à OpenAI, sem erros), 10 créditos
 - **YouTube (lista geral em alta):** 87 vídeos. Foram excluídos 48 (27 de música e 21 de games). Os 12 mantidos eram trailers e notícias de filmes, jogos e anime: todos "noticiosos", 10 dependentes de material de terceiros. A lista geral é dominada por entretenimento de massa.
 - **vidIQ (outliers sem tema):** 58 vídeos sem classificação (política pendente), num mix aleatório de temas, países e canais minúsculos. O operador não conseguiu avaliá-los: títulos em japonês e sem assunto em português. O *breakout* sem as views induz a superestimar: 67x pode ser um canal de 500 views.
 - **Agrupamento:** 3 vídeos de um mesmo filme viraram 3 assuntos (limiar de 0,82 rígido demais).
+
+### Segunda descoberta real (`disc-20261129T225727Z-43c58b`, en + ja)
+
+Custo: US$ 0,09 de IA, 40 unidades do YouTube e 0 créditos do vidIQ.
+
+- **vidIQ não rodou:** o limite diário local (150) foi atingido pela soma *estimada* dos testes do dia, embora o operador ainda tivesse saldo. **Correção:** o saldo real (`vidiq_balance`, gratuito) passa a ser consultado antes de cada chamada e prevalece. O orçamento diário vira 300, e a descoberta registra o consumo real (saldo antes e depois) ao lado do estimado.
+- **YouTube por categoria:** 31 listas em 3 países, 143 vídeos, 21 excluídos pelas categorias, 122 mantidos e 120 assuntos. Classificação em português, sem pendências. "Educação" e "Viagens" não têm lista em alta (404 em todos os países); agora isso aparece como nota, não como falha.
+- **Shorts dominaram:** vídeos de dezenas de milhões de views com títulos que não identificam o assunto geraram muitos assuntos com "contexto insuficiente". **Correção:** duração mínima de 3 minutos (`discovery.min_duration_seconds`), coerente com a prioridade do plano para vídeos de 8 a 15 minutos.
+- **Sinal positivo:** entre o ruído, apareceram assuntos com perfil de vídeo explicativo (por que caminhões de lixo têm dois volantes; aviões Mirage; IA e a criptografia RSA; carregadores espiões; bunker sob uma estufa).
 
 **Decisões do operador (29/11/2026) e ajustes aplicados:**
 

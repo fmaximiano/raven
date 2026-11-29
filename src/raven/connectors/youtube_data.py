@@ -42,6 +42,7 @@ from raven.storage.ledger import Ledger, start_of_pacific_day
 SOURCE_ID = "youtube_data"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 HEALTH_VIDEO_ID = "jNQXAC9IVRw"  # vídeo público estável usado no teste de credencial (1 unidade)
+NO_CHART = "sem lista em alta para esta categoria no país"
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -261,7 +262,22 @@ class YouTubeDataConnector(Connector):
         }
         if category:
             params["videoCategoryId"] = category
-        data = await self._get("videos.list", "/videos", params)
+        try:
+            data = await self._get("videos.list", "/videos", params)
+        except ConnectorError as exc:
+            # Nem toda categoria atribuível tem lista em alta (ex.: Educação, Viagens): 404 notFound.
+            if category and "notFound" in str(exc):
+                return VideoSearchResult(
+                    request=VideoSearchRequest(query="", language=language, region=region, max_results=limit),
+                    videos=[],
+                    cost=CallCost(units=1, unit="quota_units", usd=0.0),
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                    applied_filters={
+                        k: v for k, v in params.items() if k in ("chart", "regionCode", "videoCategoryId")
+                    },
+                    raw_excerpt=NO_CHART,
+                )
+            raise
         videos = [
             self._from_snippet(
                 item["id"],
